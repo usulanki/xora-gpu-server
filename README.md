@@ -1,0 +1,209 @@
+# Xora GPU server
+
+This folder runs the AI models for Xora. It is the only folder you upload to a rented GPU server. Your PC sends it one job at a time, takes the results back, and tells it to wipe everything.
+
+```
+ Your PC                                Rented server
+ ┌──────────────────┐   photos, text   ┌──────────────────────────┐
+ │ Xora             │ ───────────────► │ this folder              │
+ │ projects, cards, │                  │ works in memory only     │
+ │ trained files    │ ◄─────────────── │ no page, no login        │
+ └──────────────────┘   results        └──────────────────────────┘
+                        then: wipe ───► receipt: 0 files left
+```
+
+## 1. Rent a server
+
+| | At least | Better |
+| --- | --- | --- |
+| Graphics card | NVIDIA, 24 GB (RTX 3090) | RTX 4090, or 32 GB and more |
+| Memory (RAM) | 32 GB | 64 GB and more, needed for training |
+| Free disk | 150 GB for a first try | 400 GB for everything |
+| System | Linux, 64-bit, NVIDIA driver 570 | Driver 580 or newer |
+| Open port | 8443 (TCP) | |
+
+- **Docker or a rented container:** ask for `--shm-size=32g`. Jobs live in that memory, and the default of 64 MB is far too small. Vast.ai ignores this option and sets the size itself.
+- **Vast.ai:** follow [Vast.ai, step by step](#vastai-step-by-step) below.
+- **Country:** MiniMax H3 may not run in the US, EU, UK or South Korea, and WorldMirror may not run in the EU, UK or South Korea. Xora asks where the server is and warns you.
+
+## 2. Get a Hugging Face token (recommended)
+
+Three models ask you to accept their terms first. Without a token the server still works, with the differences below.
+
+| Open this page and accept | Without it |
+| --- | --- |
+| [FLUX.2 klein 9B, compressed](https://huggingface.co/black-forest-labs/FLUX.2-klein-9b-fp8) | Stills use the smaller FLUX.2 klein 4B |
+| [FLUX.2 klein 9B, base](https://huggingface.co/black-forest-labs/FLUX.2-klein-base-9B) | Training uses FLUX.2 klein 4B |
+| [IndicF5](https://huggingface.co/ai4bharat/IndicF5) | No voices in Hindi, Odia and the other Indian languages |
+
+Then create a token with **read** access under [Settings, Access Tokens](https://huggingface.co/settings/tokens).
+
+## 3. Upload and install
+
+1. Choose a PIN in Xora first. That puts the file `key.pub` into this folder. The server answers only the PC that made it.
+2. Upload this whole folder, for example with `scp -P PORT -r xora-gpu-server root@ADDRESS:/workspace/`.
+3. On the server:
+
+```bash
+cd /workspace/xora-gpu-server
+HF_TOKEN=hf_yourtoken bash install.sh
+bash start.sh
+```
+
+The first installation downloads up to 350 GB. If it stops, start it again and it continues.
+
+To try Xora with less, name the models: `bash install.sh qwen flux aura h3` needs about 130 GB. `bash install.sh --list` shows all names and sizes. You can add the others later, here or with **Install** on the Engines screen.
+
+## 4. Connect Xora
+
+`start.sh` shows a server code:
+
+```
+   Server code    K7QD-42MX-ATRA-B5CD
+   Port           8443 (https)
+```
+
+In Xora, open **GPU servers**, choose **Add a server**, and enter `https://ADDRESS:8443` and the code. Some rental companies give the port another number on the outside. Use that number.
+
+- **Same server, new address:** choose **New address** at that server in Xora. The code stays the same as long as the `state` folder does.
+- **New server:** repeat steps 3 and 4. Your trained characters are on your PC and work there too.
+- **Keep it running** after you close the terminal: start it inside `tmux`.
+
+## Vast.ai, step by step
+
+You need a PIN in Xora (step 3) and, if you use one, your Hugging Face token (step 2). Names on the Vast.ai pages may differ a little.
+
+### Choose the template
+
+Take **NVIDIA CUDA** from the recommended templates and click the pencil to edit it. Do not take a ComfyUI template: Xora installs its own ComfyUI, and a second one can take its port and its graphics memory.
+
+| Setting | Value |
+| --- | --- |
+| Version tag | `[Automatic]` |
+| Docker options | Add `-p 8443:8443` and keep what is already there |
+| Launch mode | Jupyter, which gives you a terminal in the browser |
+| Disk space | 150 GB for a first try, 400 GB for everything. It cannot be changed later |
+
+Then choose **Create & Use**.
+
+### Choose the offer
+
+- RTX 4090, 64 GB RAM or more, driver 570 or newer.
+- A machine with only one graphics card. Vast.ai shares out memory by how much of the machine you rent.
+- A country where MiniMax H3 may run (step 1).
+- A low download price. It differs a lot between offers, and the models are large.
+- **Photos of real people:** choose a data centre. Many machines belong to private owners, who could technically reach what runs on them.
+
+### Install and start
+
+1. On your PC, right-click the folder `xora-gpu-server` and compress it to a ZIP file.
+2. Open Jupyter on the server, upload the ZIP file to `/workspace`, and open a terminal.
+3. Unpack it and look at the memory for jobs:
+
+   ```bash
+   cd /workspace
+   unzip xora-gpu-server.zip
+   cd xora-gpu-server
+   df -h /dev/shm
+   ```
+
+   About 32 GB is ideal. Under 8 GB is too little for long videos: delete this server and choose another offer before you install.
+4. Install and start. Leave out `HF_TOKEN=...` if you have no token.
+
+   ```bash
+   HF_TOKEN=hf_yourtoken bash install.sh qwen flux aura h3
+   bash start.sh
+   ```
+
+   This is the small set. For everything, use `bash install.sh` without names.
+
+### Connect
+
+1. Open **IP Port Info** at the server on Vast.ai and find the line that ends in `-> 8443/tcp`, for example `203.0.113.80:33526 -> 8443/tcp`.
+2. In Xora, choose **Add a server**. Enter `https://` and the part in front of the arrow, here `https://203.0.113.80:33526`, and the server code that `start.sh` shows.
+3. Leave the terminal running while you work.
+
+### When you are done
+
+Check that your results are in Xora, then **delete** the server. A stopped server still costs money for its disk. Nothing of yours is lost, because your projects and trained files are on your PC. The next server downloads the models again and shows a new server code.
+
+## What each model does, and what you may do with it
+
+**Mark** means *not for commercial use*. Xora puts the same mark on every still, video, trained file and film that such a model helped to make. This table is a summary, not legal advice. Read a licence before you earn money with a film.
+
+| Name | Model | Job | Licence | Commercial use |
+| --- | --- | --- | --- | --- |
+| `flux` | FLUX.2 klein 9B | Stills with your trained faces | FLUX non-commercial | **Mark** |
+| `flux`, without a token | FLUX.2 klein 4B | The same, smaller | Apache 2.0 | Yes |
+| `qwen` | Qwen-Image-Edit-2511 | Cards, looks, edits | Apache 2.0 | Yes |
+| `angles` | Multiple-Angles add-on | 96 camera positions of a place | Apache 2.0 | Yes |
+| `light` | Qwen light add-ons | Matches the light on people to the place | Apache 2.0 | Yes |
+| `h3` | MiniMax H3 | Video with sound | MiniMax community | With limits: up to US$20 million yearly revenue, not in the US, EU, UK or South Korea |
+| `real` | H3 Realism People | Natural skin in H3 videos | MiniMax community | Same as H3 |
+| `wan` | Wan 2.2, compressed | Video, second engine | Apache 2.0 | Yes |
+| `wanf` | Wan 2.2, full size | Video on cards with 80 GB | Apache 2.0 | Yes |
+| `talk` | InfiniteTalk | Lip-sync | Apache 2.0 | Yes |
+| `detail` | SeedVR2 | Fine detail in stills and video | Apache 2.0 | Yes |
+| `aura` | AuraFace, DINOv2 | Checks faces and places | Apache 2.0 | Yes |
+| `swap` | HyperSwap | Repairs a face that drifted | ResearchRAIL | **Mark** |
+| `trellis` | TRELLIS.2 | 3D figure | MIT | Yes |
+| `tts` | Qwen3-TTS | English voices | Apache 2.0 | Yes |
+| `indic` | IndicF5 | Indian-language voices | MIT | Yes |
+| `mirror` | WorldMirror 2.0 | 3D location set | Tencent community | With limits: not in the EU, UK or South Korea |
+| `writer` | Qwen3-VL 8B | Sorts images, reads scripts | Apache 2.0 | Yes |
+| `trainer` | Training kit | Trains faces and places | Several | **Mark**, for the file for stills. With klein 4B: same as H3 |
+
+**For a film without the mark:** install without a token, and leave out `swap`. Then pictures come from FLUX.2 klein 4B and Qwen, and a drifted face is made again with a new seed instead of repaired. For Indian-language voices without the FLUX files, accept only the IndicF5 page.
+
+## How a realistic shot is made
+
+```
+ still ──► light matched ──► faces     ──► fine detail ──► you approve
+           to the place      repaired
+                                                              │
+ checked ◄── fine detail ◄── lips ◄── video ◄─────────────────┘
+```
+
+The new light or the repaired face is thrown away when it makes the face or the place less like the original. `XORA_QUALITY=fast` skips these steps for quick drafts.
+
+## Good to know
+
+- **Voices:** a sample of 5 to 14 seconds works best, clear and without music. The feeling of the sample is the feeling of the voice.
+- **Training** needs all of the graphics memory and takes hours. Other jobs wait.
+- **Training belongs to its model.** A character trained on a server with klein 9B cannot be used on one with klein 4B, or the other way round. Xora tells you when that happens.
+
+## What stays on the server
+
+| On its disk | In memory only |
+| --- | --- |
+| Public model files, the server's certificate, your public key, your Hugging Face token | Photos, prompts, voices, trained files, results. Wiped after every job, or after one hour without contact |
+
+Delete the server at your rental company when you are done. That also removes the token.
+
+## Settings
+
+Put these in front of the command, for example `XORA_PORT=9000 bash start.sh`.
+
+| Name | Meaning | Normally |
+| --- | --- | --- |
+| `XORA_PORT` | Port the server listens on | `8443` |
+| `XORA_BIG` | Folder for models and programs | `big` in this folder. If this folder is outside `/workspace` and that disk exists: `/workspace/xora` |
+| `XORA_RAM` | Memory folder for jobs | `/dev/shm/xora` |
+| `XORA_QUALITY` | `best`, or `fast` for drafts | `best` |
+| `XORA_KEEP_GB` | How much trained files may stay in memory between jobs, if you allow that in Xora | `4` |
+
+## If something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| `key.pub is missing` | Choose a PIN in Xora, then upload the folder again |
+| `... is not memory on this machine` or `Careful: only ... GB fit` | Start the container with `--shm-size=32g`, or set `XORA_RAM` to a folder in memory. On Vast.ai, choose another offer |
+| Xora cannot reach the server | Check that the port is open, and that the address has the outside port number |
+| `Signed by another key` | Another PC, or a new PIN after "Forgot the PIN". Upload the new `key.pub` and start again |
+| `The graphics memory of this server is too small for this step` | Close other programs on the card, make the shot shorter, or rent a bigger card |
+
+## For development
+
+`python -m pytest` tests the server without a graphics card, with stand-ins for the models. `python tests/check_flows.py path/to/ComfyUI` checks every workflow against the real ComfyUI. The contract with the app is in `../studio/shared/protocol.ts`.
+#   x o r a - g p u - s e r v e r  
+ 
