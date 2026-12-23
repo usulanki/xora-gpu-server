@@ -17,6 +17,9 @@ from .faces import EYES, SAME, array
 from .settings import BEST, QWEN21
 
 FACE_SIZE, BODY_SIZE, PORTRAIT_SIZE, VIEW_SIZE = (960, 1152), (720, 1520), (912, 1136), (1280, 720)
+# Shop items are only ever reference pictures for Qwen, which brings every reference to 1 megapixel. They are drawn at
+# that size, and the cut-out is never larger, so no detail is made that Qwen throws away.
+ITEM_SIZE, REF_PIXELS = (912, 1136), 1024 * 1024
 FACE_MARK = 0.6
 
 
@@ -402,12 +405,12 @@ async def item(w: Work) -> None:
         im = await w.qwen(
             f"Take the {what} from the picture{'s' if len(photos) > 1 else ''} and show it alone. {shot} Keep its cut, "
             "colour, pattern and details exactly.",
-            [w.pic(r) for r in photos[:3]], (1024, 1280), seed, full=True,
+            [w.pic(r) for r in photos[:3]], ITEM_SIZE, seed, full=True,
         )  # fmt: skip
     else:
-        im = await w.draw(flows.klein(shot, [], 1024, 1280, seed))
+        im = await w.draw(flows.klein(shot, [], *ITEM_SIZE, seed))
     w.part(75, 99, "Cutting out the item")
-    w.give("item", await think(pics.with_mask, im, await w.cut(im)))
+    w.give("item", pics.shrink(await think(pics.with_mask, im, await w.cut(im)), REF_PIXELS))
 
 
 # ---------- Places ----------
