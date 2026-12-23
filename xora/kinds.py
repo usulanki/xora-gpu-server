@@ -510,6 +510,8 @@ async def image(w: Work) -> None:
     set to: detail for realistic styles."""
     if w.params.get("card") == "face":
         return await face_card(w)
+    if w.params.get("card") == "body":
+        return await body_card(w)
     p, seed = w.params, seed_of(w)
     n, size, style = p["count"], (p["width"], p["height"]), words.style_in(p["prompt"])
     quality = p.get("quality", "auto")
@@ -676,6 +678,126 @@ async def face_card(w: Work) -> None:
             done[i] = (name, sharp.resize(im.size, Image.Resampling.LANCZOS))
     w.part(97, 100, "Putting the card together")
     sheet = await think(face_sheet, [*done, ("Your photo", faces[0])])
+    w.out["pic-0.webp"] = pics.webp(sheet)
+    for i, (_, im) in enumerate(done, 1):
+        w.out[f"pic-{i}.webp"] = pics.webp(im)
+
+
+# ---------- Body card (Playground) ----------
+# The views, left to right. Each is drawn head to feet, then cut under the chin: the card shows the body, not the face.
+BODY_CARD = (
+    ("b1", "Front", "facing the camera straight on, arms relaxed at the sides"),
+    ("b2", "3/4 left", "turned three-quarters towards the left edge of the picture, arms relaxed"),
+    ("b6", "3/4 right", "turned three-quarters towards the right edge of the picture, arms relaxed"),
+    ("b3", "Left side", "exact side view, facing the left edge of the picture, arms relaxed"),
+    ("b5", "Right side", "exact side view, facing the right edge of the picture, arms relaxed"),
+    ("b4", "Back", "seen from directly behind, arms relaxed"),
+)
+BODY_DRAW, BODY_CELL = (832, 1792), (640, 2160)
+
+
+def neck_line(im: Image.Image, mask: Image.Image | None, faces: list) -> int | None:
+    """Where the chin is, in pixels from the top: under the face when one is found, else from the outline of the person.
+    The head of a standing adult is about an eighth of the height."""
+    if faces:
+        x0, y0, x1, y1 = faces[0].box
+        return round(y1 + (y1 - y0) * 0.06)
+    box = mask.point(lambda v: 255 if v > 128 else 0).getbbox() if mask else None
+    if not box:
+        return None
+    return round(box[1] + (box[3] - box[1]) * 0.135)
+
+
+def headless(im: Image.Image, mask: Image.Image | None, neck: int) -> Image.Image:
+    """The body from the chin down to the feet, with a little room around it."""
+    box = mask.point(lambda v: 255 if v > 128 else 0).crop((0, neck, im.width, im.height)).getbbox() if mask else None
+    if box:
+        x0, _, x1, y1 = box  # y1 counts from the chin
+        room = round(y1 * 0.04)
+        return im.crop((max(0, x0 - room), neck, min(im.width, x1 + room), min(im.height, neck + y1 + room)))
+    return im.crop((0, neck, im.width, im.height))
+
+
+def body_sheet(views: list[tuple[str, Image.Image]]) -> Image.Image:
+    """One fixed card, 3840 × 2160: six tall tiles of 640 × 2160 in a row, each with its name. Nothing is cut off."""
+    from PIL import ImageDraw, ImageFont
+
+    try:
+        font = ImageFont.load_default(size=34)
+    except TypeError:  # an older Pillow
+        font = ImageFont.load_default()
+    grey = (218, 218, 220)
+    sheet = Image.new("RGB", SHEET, grey)
+    for i, (name, im) in enumerate(views[:6]):
+        tile = pics.inside(im.convert("RGB"), BODY_CELL[0] - 40, BODY_CELL[1] - 150, grey)
+        cell = Image.new("RGB", BODY_CELL, grey)
+        cell.paste(tile, (20, 30))
+        d = ImageDraw.Draw(cell)
+        box = d.textbbox((0, 0), name, font=font)
+        tw, th = box[2] - box[0], box[3] - box[1]
+        x, y = (BODY_CELL[0] - tw) // 2, BODY_CELL[1] - th - 44
+        d.rounded_rectangle((x - 20, y - 12, x + tw + 20, y + th + 16), radius=14, fill=(255, 255, 255))
+        d.text((x, y - box[1]), name, fill=(40, 40, 46), font=font)
+        sheet.paste(cell, (i * BODY_CELL[0], 0))
+    lines = ImageDraw.Draw(sheet)
+    for k in range(1, 6):
+        lines.line((k * BODY_CELL[0], 0, k * BODY_CELL[0], SHEET[1]), fill=(190, 190, 194), width=4)
+    return sheet
+
+
+async def body_card(w: Work) -> None:
+    """A consistent body card from the user's photos: six views of the same body, clothes and shoes, without the face.
+    Out: pic-0 the card, pic-1 to pic-6 each view on its own."""
+    p, seed = w.params, seed_of(w)
+    quality, style = p.get("quality", "high"), words.style_in(p["prompt"])
+    full, steps = quality != "medium", 25 if quality == "average" else 40
+    keep = (p.get("wish") or "").strip()
+    keep = f" Keep exactly: {keep.rstrip('.')}." if keep else ""
+    tail = f"{words.style(style)} {words.CARD}"
+    photos = [w.pic(r) for r in w.many("pic-")]
+    if not photos:
+        raise Failed("Add at least one photo of the body.")
+    refs = photos[:3]
+    which = ", ".join(f"image {i + 1}" for i in range(len(refs)))
+    drawn: list[tuple[str, Image.Image]] = []
+    for i, (key, name, view) in enumerate(BODY_CARD):
+        w.part(74 * i / len(BODY_CARD), 74 * (i + 1) / len(BODY_CARD), f"Drawing the body: {name.lower()}, {i + 1} of 6")
+        if key == "b1":
+            ask = (
+                f"Make an accurate full-body reference picture of the person in {which}. Copy the body exactly: the same "
+                "build, height and proportions, shoulders, chest, waist, hips, arms, hands, legs and feet, the same skin "
+                "tone, marks and tattoos, and the same clothes and shoes with every colour, pattern, seam and fold. Take "
+                "nothing else from the photos: no background, no other people, no props."
+            )
+            use = refs
+        else:
+            ask = (
+                "Show the person in image 1 again, exactly the same body, skin, clothes and shoes, in the same light and on "
+                "the same plain background, at the same size and framed the same way. The other images are photos of the "
+                "same person, for the details."
+            )
+            use = [drawn[0][1], *refs][:3]
+        prompt = f"{ask} {words.BODY}, {view}.{keep} {tail}"
+        drawn.append((name, await w.qwen(prompt, use, BODY_DRAW, seed + i * 31, full=full, steps=steps)))
+    if c.have("detail") and quality in ("high", "auto"):
+        for i, (name, im) in enumerate(drawn):
+            w.part(74 + 20 * i / len(drawn), 74 + 20 * (i + 1) / len(drawn), f"Adding fine detail, {i + 1} of 6")
+            big = pics.snap(im.width * 1.5, im.height * 1.5)
+            sharp = await w.draw(flows.detail_picture(w.lay(im), *big, seed + i))
+            drawn[i] = (name, sharp.resize(im.size, Image.Resampling.LANCZOS))
+    w.part(94, 100, "Taking the faces out")
+    done, front_neck = [], None
+    for name, im in drawn:
+        mask = await w.cut(im)
+        faces = await think(EYES.find, array(im)) if c.have("aura") and name != "Back" else []
+        neck = neck_line(im, mask, faces)
+        # The views share the framing, so the front's chin line serves where none is found, like the back.
+        if name == "Front" and neck is not None:
+            front_neck = neck
+        if neck is None or (name == "Back" and front_neck is not None):
+            neck = front_neck if front_neck is not None else round(im.height * 0.16)
+        done.append((name, headless(im, mask, neck)))
+    sheet = await think(body_sheet, done)
     w.out["pic-0.webp"] = pics.webp(sheet)
     for i, (_, im) in enumerate(done, 1):
         w.out[f"pic-{i}.webp"] = pics.webp(im)
