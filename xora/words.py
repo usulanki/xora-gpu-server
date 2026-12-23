@@ -3,8 +3,8 @@
 # Styles where the result should pass for a photograph. Only these get realism add-ons and face repair.
 REAL = ("Very realistic", "Realistic", "Natural", "Cinematic")
 LOOKS = {
-    "Very realistic": "A real photograph taken with a full-frame camera and an 85 mm lens: true skin texture with visible "
-    "pores and fine hair, natural colour, no retouching.",
+    "Very realistic": "A real photograph taken with a full-frame camera and an 85 mm lens: healthy, natural skin with a "
+    "soft, fine texture, natural colour, light natural retouching.",
     "Realistic": "A realistic photograph with natural skin texture, true colours and believable light.",
     "Natural": "A natural, unposed photograph in soft daylight, plain colours, no retouching.",
     "Cinematic": "A still from a feature film: motivated soft light, gentle contrast, shallow depth of field, fine grain, "
@@ -17,6 +17,11 @@ LOOKS = {
 CARD = "Plain light grey studio background, soft even light, one person only, no text."
 
 FACE = "Head and shoulders, the whole head in the picture"
+# Close-ups magnify the skin. Without this they show every pore, which reads as harsh rather than real.
+SOFT = (
+    "Beauty close-up in soft, flattering diffused light: smooth, even, healthy skin with only a faint natural texture, "
+    "no visible pores, no blemishes, a gentle natural glow"
+)
 BODY = "The whole body from head to feet, standing upright, arms relaxed, feet in the picture"
 # Body photos show the body only, from the neck down, often with no head at all. The head comes from the face.
 BODY_ONLY = (
@@ -28,6 +33,13 @@ BODY_SIDE = (
     "Image 1 shows this side of the body, from the neck down, perhaps without a head. Image 2 is the whole person, "
     "image 3 the face. Draw the whole person from head to feet, turned exactly as in image 1, with the body, clothes "
     "and shoes of image 1 and the head, face and hair of images 2 and 3."
+)
+# The same, when the card wears clothes from the shop: only the turn and the build come from the photo.
+BODY_DRESSED = (
+    "Image 1 shows this side of the body, from the neck down, perhaps without a head. Image 2 is the whole person in "
+    "their outfit, image 3 the face. Draw the whole person from head to feet, turned exactly as in image 1, with the "
+    "build of image 1, wearing exactly the clothes and shoes of image 2, not those of image 1, and the head, face and "
+    "hair of images 2 and 3."
 )
 VIEWS = {
     "f1": f"{FACE}, facing the camera straight on, neutral expression",
@@ -47,10 +59,10 @@ VIEWS = {
     "x2": f"{FACE}, facing the camera with a warm, natural smile",
     "x3": f"{FACE}, facing the camera with a serious, determined expression",
     "x4": f"{FACE}, facing the camera with a worried, tense expression",
-    "d1": "Extreme close-up of one eye with the eyebrow, sharp iris and lashes",
-    "d2": "Close-up of the hair and hairline from the front",
-    "d3": "Extreme close-up of the lips and chin",
-    "d4": "Extreme close-up of the skin of the cheek and nose",
+    "d1": f"Close-up of one eye with the eyebrow, clear iris and lashes. {SOFT}",
+    "d2": f"Close-up of the hair and hairline from the front. {SOFT}",
+    "d3": f"Close-up of the lips and chin. {SOFT}",
+    "d4": f"Close-up of the cheek and nose. {SOFT}",
 }
 # Pictures in which the face can be compared with the front face.
 FACES = ("f1", "f2", "f8", "f5", "f6", "x1", "x2", "x3", "x4")
