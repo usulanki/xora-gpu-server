@@ -66,6 +66,22 @@ def inside(im: Image.Image, w: int, h: int, colour: tuple = GREY) -> Image.Image
     return base
 
 
+def shrink(im: Image.Image, pixels: int) -> Image.Image:
+    """The picture with at most this many pixels, same shape. A smaller one stays as it is."""
+    if im.width * im.height <= pixels:
+        return im
+    k = (pixels / (im.width * im.height)) ** 0.5
+    return im.resize((max(1, int(im.width * k)), max(1, int(im.height * k))), Image.Resampling.LANCZOS)
+
+
+def sheet_height(images: list[Image.Image], pixels: int, gap: int = 16) -> int:
+    """The height at which a sheet of these pictures, side by side, has this many pixels. Never above the pictures."""
+    k = sum(im.width / im.height for im in images)
+    g = gap * (len(images) - 1)
+    h = (-g + (g * g + 4 * k * pixels) ** 0.5) / (2 * k)
+    return max(64, min(int(h) // 16 * 16, min(im.height for im in images)))
+
+
 def side_by_side(images: list[Image.Image], height: int = 1024) -> Image.Image:
     """One sheet from several pictures: the face and body card that H3 reads as one person."""
     row = [im.resize((max(1, round(im.width * height / im.height)), height), Image.Resampling.LANCZOS) for im in images]
