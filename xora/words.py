@@ -42,13 +42,31 @@ BODY_SIDE = (
 # The cover picture of a character: an editorial portrait. Image 1 is the face, image 2 the front body.
 COVER = (
     "An editorial magazine cover portrait of the person in image 1, from the head down to the middle of the torso, "
-    "wearing only {wearing} on the upper body, clean and well fitted, and exactly the jewellery and accessories worn "
-    "in image 1, if any. Their own face, hair and skin tone exactly as in image 1, with the body shape of image 2. A "
-    "three-quarter pose: the shoulders and body turned three-quarters towards the left edge of the picture, the face "
-    "turned back towards the camera, the eyes looking straight into the lens, a gentle, natural closed-mouth smile, "
-    "arms relaxed at the sides and out of the frame. A smooth warm gradient studio "
-    "backdrop from peach to dusty rose, softly blurred. Soft, glowing beauty light from the front and one side, a "
-    "gentle sheen on the skin, smooth healthy skin with a faint natural texture."
+    "wearing only {wearing} on the upper body, clean and well fitted, {jewellery}. Their own face, hair and skin tone "
+    "exactly as in image 1, with the body shape of image 2. A three-quarter pose: the shoulders and body turned "
+    "three-quarters towards the left edge of the picture, the face turned back towards the camera, the eyes looking "
+    "straight into the lens, a gentle, natural closed-mouth smile, arms relaxed at the sides and out of the frame. A "
+    "smooth warm gradient studio backdrop from peach to dusty rose, softly blurred. Soft, glowing beauty light from the "
+    "front and one side, a gentle sheen on the skin, smooth healthy skin with a faint natural texture."
+)
+COVER_JEWELLERY = {
+    False: "with no jewellery and no accessories",
+    True: "with exactly the jewellery and accessories worn in image 1",
+}
+# Card pictures carry no jewellery or accessories from the photos: a character is dressed in them later, on purpose.
+BARE = (
+    "No jewellery and no accessories at all: no earrings, necklace, neck piece, choker, nose ring or stud, rings, "
+    "bracelets, bangles, watch, hair pins or clips, and no glasses, even where the photos show them."
+)
+ONLY_CHOSEN = (
+    "No jewellery or accessories from the photos: no earrings, necklace, neck piece, nose ring, rings, bangles, watch "
+    "or glasses, only the accessories that are put on from their own pictures."
+)
+TAKE_OFF = (
+    "Take every piece of jewellery and every accessory off the person in image 1: earrings, necklace, neck piece, "
+    "choker, nose ring or stud, rings, bracelets, bangles, watch, hair pins or clips and glasses. Where they were, "
+    "show the bare ears, neck, skin and hair as they naturally are. Everything else stays exactly as in image 1: the "
+    "face, expression, hair, skin, clothes, pose, framing, light and background."
 )
 COVER_TOPS = {
     "woman": "a plain white ribbed sleeveless tank top with a scoop neckline and wide shoulder straps",
@@ -66,7 +84,7 @@ def cover_top(p: dict) -> str:
 BODY_DRESSED = (
     "Image 1 shows this side of the body, from the neck down, perhaps without a head. Image 2 is the whole person in "
     "their outfit, image 3 the face. Draw the whole person from head to feet, turned exactly as in image 1, with the "
-    "build of image 1, wearing exactly the clothes, shoes, jewellery and accessories of image 2, not those of image 1, "
+    "build of image 1, wearing exactly the {worn} of image 2, not those of image 1, "
     "and the head, face and hair of images 2 and 3."
 )
 VIEWS = {
@@ -87,6 +105,22 @@ VIEWS = {
     "x2": f"{FACE}, facing the camera with a warm, natural smile",
     "x3": f"{FACE}, facing the camera with a serious, determined expression",
     "x4": f"{FACE}, facing the camera with a worried, tense expression",
+}
+# What each expression does to the face, said plainly: "a smile" alone often came back as the neutral front face.
+MOODS = {
+    "x1": "a calm, relaxed, neutral expression: mouth gently closed, soft and steady eyes, relaxed brows",
+    "x2": (
+        "a big, warm, genuine smile: the mouth open in a wide smile that shows the upper teeth, the cheeks lifted, the "
+        "eyes narrowed and crinkled at the corners"
+    ),
+    "x3": (
+        "a serious, determined expression: the brows drawn down and together, the eyes focused and intense, the lips "
+        "pressed firmly together, the jaw set"
+    ),
+    "x4": (
+        "a worried, tense expression: the inner ends of the brows raised and pinched together, the forehead creased, "
+        "the eyes wide and anxious, the lips slightly parted and tight"
+    ),
     "d1": f"Close-up of one eye with the eyebrow, clear iris and lashes. {SOFT}",
     "d2": f"Close-up of the hair and hairline from the front. {SOFT}",
     "d3": f"Close-up of the lips and chin. {SOFT}",

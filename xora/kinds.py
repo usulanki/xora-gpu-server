@@ -162,7 +162,8 @@ async def draw_person(
     """Draws one card picture. A face that does not look like the person is drawn again, up to three times."""
     best: tuple[Image.Image, float] | None = None
     checked = len(known) and (key in words.FACES or key in words.SIDES)
-    goal = FACE_MARK + 0.08 if key in words.FACES else 0.45
+    # An expression changes the face, so it passes at the plain mark: higher, the flattest of the tries won.
+    goal = (FACE_MARK if key in words.MOODS else FACE_MARK + 0.08) if key in words.FACES else 0.45
     for n in range(3 if checked else 1):
         im = await w.qwen(prompt, refs, sizes(key), seed + n * 977, full=full, steps=steps)
         if not checked:
@@ -187,14 +188,19 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
     """
     p, seed = w.params, seed_of(w)
     style, about = p["style"], words.person(p)
-    look = f"{words.style(style)} {words.CARD}"
+    # No jewellery or accessories from the photos. Only accessories chosen from the shop are worn, put on later.
+    chosen = bool([x for x in p.get("items") or [] if x["layer"] == "Accessories"]) and not change
+    look = f"{words.style(style)} {words.ONLY_CHOSEN if chosen else words.BARE} {words.CARD}"
     done: dict[str, Image.Image] = {}
     # The real front face photo is the best start there is. It only gets the plain background, so the face is exactly
     # the person's. Every other picture is drawn new from it: the other photos are references, never the card itself.
     untouched = style in words.REAL and not p["note"].strip() and not change and "f1" in own
     w.part(0, 14, "Preparing your photos")
+    real = None
     if untouched:
-        done["f1"] = await think(pics.on_studio, source["f1"], await w.cut(source["f1"]), *FACE_SIZE, False)
+        real = await think(pics.on_studio, source["f1"], await w.cut(source["f1"]), *FACE_SIZE, False)
+        # The photo itself is kept, without its jewellery: one edit takes it off. The face is checked below.
+        done["f1"] = await w.qwen(f"{words.TAKE_OFF} {words.VIEWS['f1']}. {look}", [real], FACE_SIZE, seed + 3, full=True)
     if change:
         first = f"Change only this about the person in image 1: {change} Everything else stays exactly as it is: "
         first += "the same person, age, pose, framing, light and background. "
@@ -211,9 +217,11 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
             done[key] = await w.qwen(f"{ask}{words.VIEWS[key]}. {about} {look}", refs, sizes(key), seed, full=True)
     # What the person looks like from now on. After a change it is the new face, not the old one.
     # The user's own face photos show the real person from more sides, so new views are checked against all of them.
-    faces = [done["f1"]] + ([source[k] for k in sorted(own) if k[0] == "f" and k != "f1"] if untouched else [])
+    faces = [real or done["f1"]] + ([source[k] for k in sorted(own) if k[0] == "f" and k != "f1"] if untouched else [])
     known = await think(EYES.learn, [array(im) for im in faces]) if c.have("aura") else np.zeros((0, 512))
-    identity = await think(EYES.identity, [array(done["f1"])]) if with_swap(style) else None
+    identity = await think(EYES.identity, [array(real or done["f1"])]) if with_swap(style) else None
+    if real is not None:
+        done["f1"], _ = await true_face(w, done["f1"], known, identity)
     # Clothes from the shop, of any kind: the front body puts them on, two pieces at a time, then the front face takes
     # the same outfit. Every other picture is drawn from these two, so the clothes in the photos are gone from the card.
     wear = sorted(p.get("items") or [], key=lambda i: words.WEAR.get(i["layer"], (5, ""))[0])
@@ -267,7 +275,10 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
             [done["f1"], *(w.pic(x["role"]) for x in pair)], known, identity, seed + 7 + g, full=True,
         )  # fmt: skip
     clothes = (
-        " Wearing exactly the clothes, jewellery and accessories of image 2, not the clothes of image 1." if dressed else ""
+        f" Wearing exactly the clothes{', jewellery and accessories' if chosen else ''} of image 2, not the clothes of "
+        "image 1."
+        if dressed
+        else ""
     )
     scores: list[float] = []
     todo = [k for k in words.VIEWS if k not in done]
@@ -279,10 +290,20 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
         lead = done["b1"] if key[0] == "b" else done["f1"]
         refs = [lead, done["f1"]] if key[0] == "b" else [lead]
         ask = (
-            "Show the person in image 1 again: the same face, hair, skin, build, clothes, jewellery and accessories. "
+            "Show the person in image 1 again: the same face, hair, skin, build"
+            f"{', clothes, jewellery and accessories' if chosen else ' and clothes'}. "
             f"{words.VIEWS[key]}."
         )
-        if key in source and key not in own:
+        if key in words.MOODS:
+            # An expression is an edit of the front face: everything stays but the face's expression, which is said
+            # first and plainly, so it is not lost behind "the same face".
+            kept = ", clothes, jewellery and accessories" if chosen else " and clothes"
+            ask = (
+                f"Change only the facial expression of the person in image 1 to {words.MOODS[key]}. It is the same "
+                f"person: the same identity, face shape, hair, skin{kept}, framing, light and background as in image 1. "
+                f"{words.FACE}, facing the camera."
+            )
+        elif key in source and key not in own:
             # A picture of this side exists already. It keeps details that the front does not show.
             refs = [source[key], *refs][:3]
             ask = (
@@ -291,7 +312,8 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
             )
         elif key in own and key[0] == "b":
             refs = [source[key], *refs][:3]
-            ask = f"{words.BODY_DRESSED if dressed else words.BODY_SIDE} {words.VIEWS[key]}."
+            worn = "clothes, shoes, jewellery and accessories" if chosen else "clothes and shoes"
+            ask = f"{words.BODY_DRESSED.format(worn=worn) if dressed else words.BODY_SIDE} {words.VIEWS[key]}."
         elif key in own:
             refs = [source[key], *refs][:3]
             ask = (
@@ -313,7 +335,8 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
     # else a white T-shirt. The body shape comes from the front body, the face from the front face.
     portrait, score = await draw_person(
         w, "f1",
-        f"{words.COVER.format(wearing=words.cover_top(p))} {about} {words.style(style)} No text.",
+        f"{words.COVER.format(wearing=words.cover_top(p), jewellery=words.COVER_JEWELLERY[chosen])} {about} "
+        f"{words.style(style)} No text.",
         [done["f1"], done["b1"]], known, identity, seed + 99, full=True,
     )  # fmt: skip
     for key, im in done.items():
