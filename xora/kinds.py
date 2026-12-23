@@ -214,30 +214,48 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
     faces = [done["f1"]] + ([source[k] for k in sorted(own) if k[0] == "f" and k != "f1"] if untouched else [])
     known = await think(EYES.learn, [array(im) for im in faces]) if c.have("aura") else np.zeros((0, 512))
     identity = await think(EYES.identity, [array(done["f1"])]) if with_swap(style) else None
-    # A top and a bottom from the shop: the front body puts them on, then the front face takes the same outfit. Every
-    # other picture is drawn from these two, so the clothes in the photos are gone from the whole card.
-    wear = sorted(p.get("items") or [], key=lambda i: words.WEAR.get(i["layer"], (5, ""))[0])[:2]
+    # Clothes from the shop, of any kind: the front body puts them on, two pieces at a time, then the front face takes
+    # the same outfit. Every other picture is drawn from these two, so the clothes in the photos are gone from the card.
+    wear = sorted(p.get("items") or [], key=lambda i: words.WEAR.get(i["layer"], (5, ""))[0])
     dressed = bool(wear) and not change
     if dressed:
-        w.part(24, 30, "Dressing the front body")
-        pieces = " ".join(
-            f"Put on the {x['name']} from image {n + 2}, worn {words.WEAR.get(x['layer'], (5, 'as usual'))[1]}."
-            for n, x in enumerate(wear)
-        )
-        body = await w.qwen(
-            f"Dress the person in image 1. {pieces} Take off what they wore there before. Copy the cut, colour, pattern "
-            "and fabric of each piece exactly, with natural folds and a good fit. The person keeps the same face, hair, "
-            f"body shape, shoes, pose and framing. {words.VIEWS['b1']}. {about} {look}",
-            [done["b1"], *(w.pic(x["role"]) for x in wear)], sizes("b1"), seed + 5, full=True,
-        )  # fmt: skip
-        done["b1"], _ = await true_face(w, body, known, identity)
+        groups = [wear[i : i + 2] for i in range(0, len(wear), 2)]
+        for g, group in enumerate(groups):
+            w.part(24 + 6 * g / len(groups), 24 + 6 * (g + 1) / len(groups), "Dressing the front body")
+            pieces = " ".join(
+                f"Put on the {x['name']} from image {n + 2}, worn {words.WEAR.get(x['layer'], (5, 'as usual'))[1]}."
+                for n, x in enumerate(group)
+            )
+            done["b1"] = await w.qwen(
+                f"Dress the person in image 1. {pieces} Copy the cut, colour, pattern and fabric of each piece exactly, "
+                "with natural folds and a good fit. The person keeps the same face, hair, body shape, pose and framing, "
+                f"and everything they wear that was not mentioned. {words.VIEWS['b1']}. {about} {look}",
+                [done["b1"], *(w.pic(x["role"]) for x in group)], sizes("b1"), seed + 5 + g, full=True,
+            )  # fmt: skip
+        done["b1"], _ = await true_face(w, done["b1"], known, identity)
+    # Head-and-shoulders pictures show the outermost piece on the upper body. They get its own shop picture, not only
+    # the dressed body, where it is small: from the body alone, the face pictures kept the top of the photos.
+    upper = [x for x in wear if x["layer"] in ("Top", "One-piece", "Outer")] if dressed else []
+    top = max(upper, key=lambda x: words.WEAR[x["layer"]][0]) if upper else None
+    top_pic = w.pic(top["role"]) if top else None
+    # Shoes or trousers alone do not show in a face picture, so the front face stays as it is then.
+    if top or any(x["layer"] == "Accessories" for x in wear):
         w.part(30, 34, "Dressing the front face")
+        if top:
+            ask = (
+                f"Image 2 is a {top['name']}. Image 3 shows the same person as image 1 in their new outfit. Dress the upper "
+                f"body in image 1 exactly as in image 3, with the {top['name']} of image 2: the same cut, neckline, collar, "
+                "colour, pattern and fabric. Nothing of the old clothes stays."
+            )
+            refs = [done["f1"], top_pic, done["b1"]]
+        else:
+            ask = "Image 2 shows the person of image 1 in a new outfit. Dress the person in image 1 exactly as in image 2."
+            refs = [done["f1"], done["b1"]]
         done["f1"], _ = await draw_person(
             w, "f1",
-            "Image 2 shows the person of image 1 in a new outfit. Dress the person in image 1 in exactly the clothes of "
-            "image 2. Only the clothes change: the face, expression, hair, skin, pose, framing, light and background stay "
-            f"exactly as in image 1. {words.VIEWS['f1']}. {about} {look}",
-            [done["f1"], done["b1"]], known, identity, seed + 6, full=True,
+            f"{ask} Only the clothes and what is worn change: the face, expression, hair, skin, pose, framing, light and "
+            f"background stay exactly as in image 1. {words.VIEWS['f1']}. {about} {look}",
+            refs, known, identity, seed + 6, full=True,
         )  # fmt: skip
     clothes = " Wearing exactly the clothes of image 2, not the clothes of image 1." if dressed else ""
     scores: list[float] = []
@@ -266,16 +284,28 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
                 "Image 1 and image 2 show the same person. Redraw image 1 in the look of image 2."
                 f"{clothes} {words.VIEWS[key]}."
             )
+        if top_pic and key[0] in "fx" and len(refs) < 3:
+            refs = [*refs, top_pic]
+            ask += (
+                f" The person wears the {top['name']} of image {len(refs)}, exactly: the same cut, neckline, collar, "
+                "colour, pattern and fabric, not the top of any other image."
+            )  # fmt: skip
         im, score = await draw_person(w, key, f"{ask} {about} {look}", refs, known, identity, seed + i + 1)
         done[key] = im
         if key in words.FACES and len(known):
             scores.append(score)
-    w.part(92, 99, "Making the portrait")
+    w.part(92, 99, "Making the cover picture")
+    # The cover: an editorial portrait in the chosen top, or in the clothes of the front body when none was chosen.
+    wearing = (
+        f"dressed exactly as in image 2, the {top['name']} looking exactly like image 3: the same cut, neckline, "
+        "colour and fabric"
+        if top
+        else "dressed exactly as in image 2"
+    )
     portrait, score = await draw_person(
         w, "f1",
-        f"A portrait of the person in image 1, from the waist up, dressed as in image 2, relaxed, looking into the "
-        f"camera. A softly blurred, simple background that fits the person. {about} {words.style(style)} No text.",
-        [done["f1"], done["b1"]], known, identity, seed + 99, full=True,
+        f"{words.COVER.format(wearing=wearing)} {about} {words.style(style)} No text.",
+        [done["f1"], done["b1"], *([top_pic] if top_pic else [])], known, identity, seed + 99, full=True,
     )  # fmt: skip
     for key, im in done.items():
         w.give(key, im)
@@ -297,6 +327,13 @@ async def cards(w: Work) -> None:
             source[key] = w.pic(f"card-{key}")
     if "f1" not in source or "b1" not in source:
         raise Failed("A character needs a picture of the front face and one of the front body.")
+    # A face photo is used from above the hair to mid-chest only, even when it shows the whole person.
+    if c.have("aura"):
+        w.part(0, 1, "Framing the face photos")
+        for key in sorted(k for k in own if k[0] == "f"):
+            found = await think(EYES.find, array(source[key]))
+            if found:
+                source[key] = pics.head_crop(source[key], found[0].box, FACE_SIZE)
     if own and c.have("aura"):
         await same_person(w, {k: source[k] for k in own})
     await card_set(w, source, own, "")

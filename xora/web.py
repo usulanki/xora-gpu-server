@@ -17,7 +17,7 @@ from . import community
 from .jobs import Jobs, now_ms
 from .meter import Meter
 from .passes import EMPTY_SHA, Gate, No, read_key
-from .settings import HERE, KEY
+from .settings import HERE, KEY, QWEN21
 
 JOB = re.compile(r"^/v1/jobs/([a-z0-9]{6,40})(?:/(start|files|results)(?:/([\w.%-]+))?)?$", re.ASCII)
 MODEL = re.compile(r"^/v1/models/(\w{1,20})$", re.ASCII)
@@ -149,6 +149,8 @@ class Door:
         return {
             "protocol": PROTOCOL, "version": VERSION, **self.machine, "models": models,
             "refused": list(self.refused)[:20], "kept": sum(map(len, self.jobs.kept.values())),
+            # Which Qwen draws: 2.1 Turbo only when the server was started with it and has it.
+            "qwen": "2.1" if QWEN21 and c.have("qwen21") else "2511",
         }  # fmt: skip
 
     async def new_key(self, body: bytes) -> web.Response:

@@ -34,6 +34,14 @@ BODY_SIDE = (
     "image 3 the face. Draw the whole person from head to feet, turned exactly as in image 1, with the body, clothes "
     "and shoes of image 1 and the head, face and hair of images 2 and 3."
 )
+# The cover picture of a character: an editorial portrait. Image 1 is the face, image 2 the front body.
+COVER = (
+    "An editorial magazine cover portrait of the person in image 1, from the waist up, {wearing}. Their own face, hair "
+    "and skin tone exactly as in image 1. The head is turned a little to one side and the eyes look softly past the "
+    "camera; one hand rests lightly under the chin, with natural, relaxed fingers. A smooth warm gradient studio "
+    "backdrop from peach to dusty rose, softly blurred. Soft, glowing beauty light from the front and one side, a "
+    "gentle sheen on the skin, smooth healthy skin with a faint natural texture."
+)
 # The same, when the card wears clothes from the shop: only the turn and the build come from the photo.
 BODY_DRESSED = (
     "Image 1 shows this side of the body, from the neck down, perhaps without a head. Image 2 is the whole person in "

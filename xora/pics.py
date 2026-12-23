@@ -66,6 +66,24 @@ def inside(im: Image.Image, w: int, h: int, colour: tuple = GREY) -> Image.Image
     return base
 
 
+def head_crop(im: Image.Image, box, shape: tuple[int, int]) -> Image.Image:
+    """Head and shoulders around a face, from above the hair down to mid-chest, in this shape. `box` is the face
+    (x0, y0, x1, y1), roughly brows to chin. A photo that shows little more than that stays as it is."""
+    x0, y0, x1, y1 = (float(v) for v in box)
+    fh = max(1.0, y1 - y0)
+    top, bottom = y0 - 0.8 * fh, y1 + 1.5 * fh
+    h = bottom - top
+    w = h * shape[0] / shape[1]
+    left = (x0 + x1) / 2 - w / 2
+    # Inside the picture: moved in where it can be, cut where the picture ends.
+    left = min(max(0.0, left), max(0.0, im.width - w))
+    top = min(max(0.0, top), max(0.0, im.height - h))
+    right, bottom = min(im.width, left + w), min(im.height, top + h)
+    if (bottom - top) > 0.88 * im.height and (right - left) > 0.88 * im.width:
+        return im
+    return im.crop((round(left), round(top), round(right), round(bottom)))
+
+
 def shrink(im: Image.Image, pixels: int) -> Image.Image:
     """The picture with at most this many pixels, same shape. A smaller one stays as it is."""
     if im.width * im.height <= pixels:
