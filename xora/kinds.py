@@ -1,0 +1,864 @@
+"""What the server does for each kind of job. The names of files and results are fixed in Xora's protocol."""
+
+import asyncio
+import json
+import math
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+
+import numpy as np
+from PIL import Image
+
+from . import catalog as c
+from . import flows, helpers, pics, train, words
+from .comfy import Comfy, Failed, Flow, put
+from .faces import EYES, SAME, array
+from .settings import BEST
+
+FACE_SIZE, BODY_SIZE, PORTRAIT_SIZE, VIEW_SIZE = (960, 1152), (720, 1520), (912, 1136), (1280, 720)
+FACE_MARK = 0.6
+
+
+@dataclass
+class Work:
+    """One job while it runs: its files, its results, and the way to the models."""
+
+    kind: str
+    model: str
+    params: dict
+    files: dict[str, bytes]
+    comfy: Comfy
+    vram: int
+    say: Callable[[int, str], None]
+    out: dict[str, bytes] = field(default_factory=dict)
+    meta: dict = field(default_factory=dict)
+    marks: set[str] = field(default_factory=set)  # Non-commercial models that took part.
+    unmarked: set[str] = field(default_factory=set)  # Results they had nothing to do with.
+    step: str = "Starting"
+    low: float = 0
+    high: float = 100
+    laid: int = 0
+
+    # ---------- Files ----------
+    def pic(self, role: str) -> Image.Image:
+        if role not in self.files:
+            raise Failed(f"The picture {role} did not arrive.")
+        return pics.rgb(self.files[role])
+
+    def many(self, start: str) -> list[str]:
+        """Roles like photo-0, photo-1 … in the right order."""
+        found = [r for r in self.files if re.fullmatch(re.escape(start) + r"\d+", r)]
+        return sorted(found, key=lambda r: int(r[len(start) :]))
+
+    def lay(self, im: Image.Image | bytes, end: str = "png") -> str:
+        self.laid += 1
+        return put(f"i{self.laid}.{end}", im if isinstance(im, bytes) else pics.png(im))
+
+    def give(self, name: str, im: Image.Image) -> None:
+        self.out[f"{name}.webp"] = pics.webp(im)
+
+    # ---------- Progress ----------
+    def part(self, low: float, high: float, step: str) -> None:
+        """The next steps move the bar from `low` to `high` percent."""
+        self.low, self.high, self.step = low, high, step
+        self.tell(0)
+
+    def tell(self, done: float) -> None:
+        self.say(round(self.low + (self.high - self.low) * min(1.0, max(0.0, done))), self.step)
+
+    # ---------- Models ----------
+    async def run(self, flow: Flow) -> dict[str, list[bytes]]:
+        if any(c.KLEIN9.name in n["inputs"].values() for n in flow.nodes.values()):
+            self.marks.add(c.BY_ID["flux"].name)
+        return await self.comfy.run(flow, self.tell)
+
+    async def draw(self, flow: Flow) -> Image.Image:
+        return pics.rgb((await self.run(flow))["out"][0])
+
+    async def qwen(self, prompt: str, refs: list[Image.Image], size: tuple[int, int], seed: int, **more) -> Image.Image:
+        return await self.draw(flows.qwen(prompt, [self.lay(r) for r in refs], *size, seed, **more))
+
+    async def cut(self, im: Image.Image) -> Image.Image:
+        return pics.opened((await self.run(flows.cutout(self.lay(im))))["out"][0]).convert("L")
+
+
+def seed_of(w: Work) -> int:
+    given = w.params.get("seed")
+    return int(given) if given else int.from_bytes(np.random.bytes(5))
+
+
+async def think(work: Callable, *args):
+    """Runs heavy Python beside the server, so that it keeps answering."""
+    return await asyncio.to_thread(work, *args)
+
+
+# ---------- People ----------
+def sizes(key: str) -> tuple[int, int]:
+    return BODY_SIZE if key[0] == "b" else (1024, 1024) if key[0] == "d" else FACE_SIZE
+
+
+async def true_face(w: Work, im: Image.Image, known: np.ndarray, identity) -> tuple[Image.Image, float]:
+    """Repairs the largest face when that brings it closer to the person. Returns the better picture and its score."""
+
+    if not len(known):
+        return im, 0.0
+
+    def look() -> tuple[Image.Image, float]:
+        image = array(im)
+        found = EYES.match(image, {"p": known}).get("p")
+        if not found:
+            return im, 0.0
+        face, before = found
+        if identity is None or before > 0.85:
+            return im, before
+        mended = EYES.mend(image, face.points, identity)
+        after = EYES.match(mended, {"p": known}).get("p", (None, 0.0))[1]
+        if after <= before + 0.03:
+            return im, before
+        w.marks.add(c.BY_ID["swap"].name)
+        return Image.fromarray(mended), after
+
+    return await think(look)
+
+
+async def draw_person(
+    w: Work, key: str, prompt: str, refs: list[Image.Image], known: np.ndarray, identity, seed: int, full: bool = False
+) -> tuple[Image.Image, float]:
+    """Draws one card picture. A face that does not look like the person is drawn again, up to three times."""
+    best: tuple[Image.Image, float] | None = None
+    checked = len(known) and (key in words.FACES or key in words.SIDES)
+    goal = FACE_MARK + 0.08 if key in words.FACES else 0.45
+    for n in range(3 if checked else 1):
+        im = await w.qwen(prompt, refs, sizes(key), seed + n * 977, full=full)
+        if not checked:
+            return im, 1.0
+        im, score = await true_face(w, im, known, identity if key in words.FACES else None)
+        if not best or score > best[1]:
+            best = im, score
+        if best[1] >= goal:
+            break
+    assert best
+    return best
+
+
+def with_swap(style: str) -> bool:
+    return BEST and style in words.REAL and c.have("swap")
+
+
+async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], change: str) -> None:
+    """The whole card: 8 faces, 5 bodies, 4 expressions, 4 close-ups and a portrait.
+
+    `source` holds pictures of the person by card key, `own` the keys that are real photos of the user.
+    """
+    p, seed = w.params, seed_of(w)
+    style, about = p["style"], words.person(p)
+    look = f"{words.style(style)} {words.CARD}"
+    done: dict[str, Image.Image] = {}
+    # A real photo is the best card there is. It only gets the plain background, so the face is exactly the person's.
+    untouched = style in words.REAL and not p["note"].strip() and not change
+    w.part(0, 14, "Preparing your photos")
+    if untouched:
+        for i, key in enumerate(sorted(own)):
+            size = BODY_SIZE if key[0] == "b" else FACE_SIZE
+            done[key] = await think(pics.on_studio, source[key], await w.cut(source[key]), *size, key[0] == "b")
+            w.tell((i + 1) / len(own))
+    if change:
+        first = f"Change only this about the person in image 1: {change} Everything else stays exactly as it is: "
+        first += "the same person, age, body, pose, framing, light and background. "
+    else:
+        first = "Make a character reference picture of the person in image 1. Keep the same face, age, skin and hair. "
+    w.part(14, 24, "Building the front face and body")
+    for key in ("f1", "b1"):
+        if key not in done:
+            refs = [source[key]] + ([done["f1"]] if key == "b1" else [])
+            same = "The face is the one in image 2. " if len(refs) > 1 else ""
+            done[key] = await w.qwen(
+                f"{first}{same}{words.VIEWS[key]}. {about} {look}", refs, sizes(key), seed, full=True
+            )
+    # What the person looks like from now on. After a change it is the new face, not the old one.
+    faces = [done["f1"]] if change or not untouched else [im for k, im in done.items() if k[0] == "f"]
+    known = await think(EYES.learn, [array(im) for im in faces]) if c.have("aura") else np.zeros((0, 512))
+    identity = await think(EYES.identity, [array(done["f1"])]) if with_swap(style) else None
+    scores: list[float] = []
+    todo = [k for k in words.VIEWS if k not in done]
+    for i, key in enumerate(todo):
+        name = {"f": "face views", "b": "body views", "x": "expressions", "d": "close-ups"}[key[0]]
+        w.part(24 + 68 * i / len(todo), 24 + 68 * (i + 1) / len(todo), f"Building {name}, {i + 1} of {len(todo)}")
+        lead = done["b1"] if key[0] == "b" else done["f1"]
+        refs = [lead, done["f1"]] if key[0] == "b" else [lead]
+        ask = f"Show the person in image 1 again: the same face, hair, skin, build and clothes. {words.VIEWS[key]}."
+        if key in source and key not in own:
+            # A picture of this side exists already. It keeps details that the front does not show.
+            refs = [source[key], *refs][:3]
+            ask = (
+                "Image 1 shows this side of a person. Image 2 shows how the person looks now. Redraw image 1 so that it "
+                f"is exactly the person in image 2. {words.VIEWS[key]}."
+            )
+        elif key in own:
+            refs = [source[key], *refs][:3]
+            ask = f"Image 1 and image 2 show the same person. Redraw image 1 in the look of image 2. {words.VIEWS[key]}."
+        im, score = await draw_person(w, key, f"{ask} {about} {look}", refs, known, identity, seed + i + 1)
+        done[key] = im
+        if key in words.FACES and len(known):
+            scores.append(score)
+    w.part(92, 99, "Making the portrait")
+    portrait, score = await draw_person(
+        w, "f1",
+        f"A portrait of the person in image 1, from the waist up, dressed as in image 2, relaxed, looking into the "
+        f"camera. A softly blurred, simple background that fits the person. {about} {words.style(style)} No text.",
+        [done["f1"], done["b1"]], known, identity, seed + 99, full=True,
+    )  # fmt: skip
+    for key, im in done.items():
+        w.give(key, im)
+    w.give("portrait", pics.fit(portrait, *PORTRAIT_SIZE, top=True))
+    if scores:
+        mean = float(np.mean(scores))
+        w.meta["match"] = round(mean, 3)
+        # The pass mark of this person: a little below what their own card reaches.
+        w.meta["pass"] = round(min(0.7, max(0.5, mean - 0.15)), 3)
+
+
+async def cards(w: Work) -> None:
+    source, own = {}, set()
+    for key in words.VIEWS:
+        if f"photo-{key}" in w.files:
+            source[key] = w.pic(f"photo-{key}")
+            own.add(key)
+        elif f"card-{key}" in w.files:
+            source[key] = w.pic(f"card-{key}")
+    if "f1" not in source or "b1" not in source:
+        raise Failed("A character needs a picture of the front face and one of the front body.")
+    if own and c.have("aura"):
+        await same_person(w, {k: source[k] for k in own})
+    await card_set(w, source, own, "")
+
+
+async def same_person(w: Work, photos: dict[str, Image.Image]) -> None:
+    """Photos of two different people would give a face that belongs to nobody."""
+    w.part(0, 2, "Checking that every photo shows the same person")
+    front = await think(EYES.learn, [array(photos["f1"])]) if "f1" in photos else []
+    if "f1" in photos and not len(front):
+        raise Failed("No face was found in the front face photo. Use a sharp photo from the front, in good light.")
+    if not len(front):
+        return
+    for key, im in photos.items():
+        if key not in ("f2", "f8", "f5", "f6"):
+            continue
+        one = await think(EYES.learn, [array(im)])
+        if len(one) and float(one[0] @ front[0]) < SAME * 0.55:
+            raise Failed(f"The photo \"{key}\" seems to show another person than the front face. Replace one of them.")
+
+
+async def edit(w: Work) -> None:
+    p = w.params
+    scope = {
+        "Face": "Only the face changes, not the hair or the body.",
+        "Hair": "Only the hair changes, not the face or the body.",
+        "Body": "Only the body and clothes change, not the face or the hair.",
+    }.get(p["scope"], "")
+    ask = f"{p['ask'].strip().rstrip('.')}. {scope}".strip()
+    source = {k: w.pic(f"card-{k}") for k in words.VIEWS if f"card-{k}" in w.files}
+    only = [k for k in p.get("only", []) if k in source]
+    if not only:
+        return await card_set(w, source, set(), ask)
+    seed, look = seed_of(w), f"{words.style(p['style'])} {words.CARD}"
+    for i, key in enumerate(only):
+        w.part(100 * i / len(only), 100 * (i + 1) / len(only), f"Changing picture {i + 1} of {len(only)}")
+        lead = source.get("b1" if key[0] == "b" else "f1", source[key])
+        im = await w.qwen(
+            f"Change only this in image 1: {ask} Image 2 shows the same person from the front. Everything else in image 1 "
+            f"stays exactly as it is: the person, pose, framing, light and background. {look}",
+            [source[key], lead], sizes(key), seed + i, full=True,
+        )  # fmt: skip
+        w.give(key, im)
+
+
+async def look(w: Work) -> None:
+    p, seed = w.params, seed_of(w)
+    style, tail = p["style"], f"{words.person(p)} {words.style(p['style'])} {words.CARD}"
+    items = sorted(p["items"], key=lambda i: words.WEAR.get(i["layer"], (5, ""))[0])
+    face, body = w.pic("f1"), w.pic("b1")
+    groups = [items[i : i + 2] for i in range(0, len(items), 2)] or [[]]
+    known = await think(EYES.learn, [array(face)]) if c.have("aura") else np.zeros((0, 512))
+    identity = await think(EYES.identity, [array(face)]) if with_swap(style) else None
+    for i, group in enumerate(groups):
+        w.part(45 * i / len(groups), 45 * (i + 1) / len(groups), "Dressing the front view")
+        pieces = " ".join(
+            f"Put on the {x['name']} from image {n + 2}, worn {words.WEAR.get(x['layer'], (5, 'as usual'))[1]}."
+            for n, x in enumerate(group)
+        )
+        body = await w.qwen(
+            f"Dress the person in image 1. {pieces or 'Dress them as described.'} Copy the cut, colour, pattern and fabric "
+            "of each piece exactly, with natural folds and a good fit. The person keeps the same face, hair, body shape, "
+            f"pose and framing, and everything they wear that was not mentioned. {tail}",
+            [body, *(w.pic(x["role"]) for x in group)], BODY_SIZE, seed + i, full=True,
+        )  # fmt: skip
+    body, _ = await true_face(w, body, known, identity)
+    w.give("b1", body)
+    for i, key in enumerate(("b2", "b3", "b4", "b5")):
+        w.part(45 + 10 * i, 55 + 10 * i, f"Dressing side {i + 2} of 5")
+        side = [w.pic(key)] if key in w.files else []
+        first = (
+            "Image 1 shows a person from this side. Image 2 shows the same person in a new outfit. Dress the person in "
+            "image 1 in exactly the outfit of image 2, seen from this side."
+            if side
+            else "Show the person in image 1 again in exactly the same outfit."
+        )
+        w.give(key, await w.qwen(f"{first} {words.VIEWS[key]}. {tail}", [*side, body, face][:3], BODY_SIZE, seed + 20 + i))
+    w.part(85, 99, "Making the portrait of this look")
+    portrait, _ = await draw_person(
+        w, "f1",
+        "A portrait of the person in image 1 from the waist up, wearing exactly the outfit of image 2, relaxed, looking "
+        f"into the camera. A softly blurred, simple background. {words.person(p)} {words.style(style)} No text.",
+        [face, body], known, identity, seed + 30, full=True,
+    )  # fmt: skip
+    w.give("portrait", pics.fit(portrait, *PORTRAIT_SIZE, top=True))
+
+
+async def figure(w: Work) -> None:
+    w.part(0, 98, "Building the 3D figure")
+    front = pics.inside(w.pic("b1"), 1024, 1536)
+    glb = (await w.run(flows.figure(w.lay(front), seed_of(w))))["out"][0]
+    w.out["figure.glb"] = await think(pics.stand, glb, float(w.params["cm"]))
+
+
+async def item(w: Work) -> None:
+    p, seed = w.params, seed_of(w)
+    what = f"{p['name']} ({p['category'].lower()})"
+    shot = (
+        f"A product photo of one {what} on its own. {p['prompt'].strip()} Front view, the whole piece in the picture, "
+        "nobody wearing it, shaped as if worn, on a plain light grey background, soft even light, true colours, real fabric "
+        "texture, no text."
+    )
+    photos = w.many("photo-")
+    w.part(0, 75, "Making the picture of the item")
+    if photos:
+        im = await w.qwen(
+            f"Take the {what} from the picture{'s' if len(photos) > 1 else ''} and show it alone. {shot} Keep its cut, "
+            "colour, pattern and details exactly.",
+            [w.pic(r) for r in photos[:3]], (1024, 1280), seed, full=True,
+        )  # fmt: skip
+    else:
+        im = await w.draw(flows.klein(shot, [], 1024, 1280, seed))
+    w.part(75, 99, "Cutting out the item")
+    w.give("item", await think(pics.with_mask, im, await w.cut(im)))
+
+
+# ---------- Places ----------
+async def views(w: Work) -> None:
+    p, seed, size = w.params, seed_of(w), VIEW_SIZE
+    keys, tod = p["views"], words.TIMES.get(p["tod"], "")
+    look = words.style(p["style"])
+    before = {k: w.pic(f"view-{k}") for k in keys if f"view-{k}" in w.files}
+    main = "d0h1r1"
+    if before:
+        # Another time of day. The main view is changed first, and every other view takes its light from it.
+        lead_key = main if main in before else next(iter(before))
+        w.part(0, 6, f"Making the first view at {p['tod'].lower()}")
+        keep = "Nothing else changes: the same place, buildings, objects, camera and framing, no people added."
+        lead = await w.qwen(f"Change the time of day in image 1 to {tod}. {keep}", [before[lead_key]], size, seed, full=True)
+        w.give(lead_key, lead)
+        rest = [k for k in keys if k in before and k != lead_key]
+        for i, k in enumerate(rest):
+            w.part(6 + 93 * i / len(rest), 6 + 93 * (i + 1) / len(rest), f"View {i + 2} of {len(rest) + 1}")
+            ask = f"Give image 1 the time of day, sky, light and colours of image 2: {tod}. {keep}"
+            w.give(k, await w.qwen(ask, [before[k], lead], size, seed + i + 1))
+        return
+    shots: list[Image.Image] = []
+    w.part(0, 3, "Reading your photos")
+    for role in w.many("photo-"):
+        data = w.files[role]
+        shots += [pics.rgb(f) for f in await pics.frames_of(data, 6)] if pics.is_video(data) else [pics.rgb(data)]
+    if not shots:
+        raise Failed("A location needs at least one photo or video.")
+    first = pics.fit(shots[0], *size)
+    if p["note"].strip() or p["style"] not in words.REAL or tod:
+        w.part(3, 8, "Making the main view")
+        time = f" The time of day is {tod}." if tod else ""
+        first = await w.qwen(
+            f"{p['note'].strip()}{time} Keep the place, its buildings, objects and the camera of image 1 as they are. No "
+            f"people. {look}", [first], size, seed, full=True,
+        )  # fmt: skip
+    todo = [k for k in keys if k != main]
+    if main in keys:
+        # The main view is the photo itself.
+        w.give(main, first)
+    for i, k in enumerate(todo):
+        w.part(8 + 91 * i / len(todo), 8 + 91 * (i + 1) / len(todo), f"Camera position {i + 2} of {len(todo) + 1}")
+        refs, ask = [first], words.view(k)
+        if len(shots) > 1 and k[1] in "23456":
+            # The far sides are not in the first photo. Another photo of the place helps the model not to invent them.
+            refs.append(pics.fit(shots[1 + (int(k[1]) - 2) % (len(shots) - 1)], *size))
+            ask += ". Image 2 shows another part of the same place"
+        w.give(k, await w.qwen(ask, refs, size, seed, angle=True))
+
+
+async def set3d(w: Work) -> None:
+    w.part(0, 95, "Rebuilding the place in 3D")
+    await w.comfy.free()
+    # Eye level and raised views agree best with each other. The extreme angles would tear holes into the set.
+    good = [r for r in w.files if re.fullmatch(r"view-d\dh[12]r[12]", r)] or list(w.files)
+    w.out["set.ply"] = await helpers.world({r: w.files[r] for r in sorted(good)})
+
+
+# ---------- Stills ----------
+async def finish_stills(w: Work, images: list[Image.Image], style: str, low: float) -> list[Image.Image]:
+    """The realism steps after a still: the light of the place, true faces, fine detail. A step that hurts is undone."""
+    refs = w.params.get("refs", [])
+    real = BEST and style in words.REAL
+    if not real:
+        return images
+    place = next((w.pic(r["role"]) for r in refs if r["what"] == "place" and r["role"] in w.files), None)
+    people: dict[str, np.ndarray] = {}
+    identity: dict[str, np.ndarray | None] = {}
+    if c.have("aura"):
+        for name in dict.fromkeys(r["name"] for r in refs if r["what"] == "face"):
+            faces = [array(w.pic(r["role"])) for r in refs if r["what"] == "face" and r["name"] == name]
+            people[name] = await think(EYES.learn, faces)
+            identity[name] = await think(EYES.identity, faces) if c.have("swap") else None
+    n, seed = len(images), seed_of(w)
+    span = (99 - low) / 3
+
+    def rate(im: Image.Image) -> tuple[float, float]:
+        frame = [array(im)]
+        faces = [s for s in EYES.score(frame, people).values() if s is not None]
+        return (min(faces) if faces else 1.0), (EYES.place(frame, array(place)) if place else 1.0)
+
+    if place and people and c.have("light"):
+        for i, im in enumerate(images):
+            w.part(low + span * i / n, low + span * (i + 1) / n, f"Matching the light, {i + 1} of {n}")
+            lit = await w.draw(flows.relight(w.lay(im), w.lay(place), *im.size, seed + i))
+            (f0, p0), (f1, p1) = await think(rate, im), await think(rate, lit)
+            if f1 >= f0 - 0.06 and p1 >= p0 - 0.05:
+                images[i] = lit
+    if any(v is not None for v in identity.values()):
+        w.part(low + span, low + span * 1.4, "Checking the faces")
+        images = [await think(mend_all, w, im, people, identity) for im in images]
+    if c.have("detail"):
+        for i, im in enumerate(images):
+            w.part(low + span * (1.4 + 1.6 * i / n), low + span * (1.4 + 1.6 * (i + 1) / n), f"Adding detail, {i + 1} of {n}")
+            images[i] = await w.draw(flows.detail_picture(w.lay(im), *pics.snap(im.width * 1.5, im.height * 1.5), seed + i))
+    return images
+
+
+def mend_all(w: Work, im: Image.Image, people: dict[str, np.ndarray], identity: dict, below: float = 0.8) -> Image.Image:
+    """Repairs every face that is not close enough to its owner, if the repair really helps."""
+    image = array(im)
+    for name, (face, score) in EYES.match(image, people).items():
+        who = identity.get(name)
+        if who is None or score >= below or score < 0.25:
+            continue
+        mended = EYES.mend(image, face.points, who)
+        after = EYES.match(mended, {name: people[name]}).get(name)
+        if after and after[1] > score + 0.03:
+            image = mended
+            w.marks.add(c.BY_ID["swap"].name)
+    return Image.fromarray(image)
+
+
+def own_loras(w: Work, base: str) -> list[tuple[str, float]]:
+    """Trained files, checked against the model they were made for and laid next to the public add-ons."""
+    out = []
+    for i, x in enumerate(w.params.get("loras", [])):
+        data = w.files.get(x["role"])
+        if not data:
+            continue
+        made_for = train.made_for(data)
+        if made_for and made_for != base:
+            raise Failed(
+                f"The training of {x['name'].removeprefix('xora_')} was made for {train.NAMES.get(made_for, made_for)}, but "
+                f"this server uses {train.NAMES.get(base, base)}. Train it again here, or use a server with the other model."
+            )
+        out.append((put(f"mine-{i}.safetensors", data, "loras"), float(x["weight"])))
+    return out
+
+
+async def still(w: Work) -> None:
+    p, seed = w.params, seed_of(w)
+    refs = [r for r in p["refs"] if r["role"] in w.files]
+    size, style, n = (p["width"], p["height"]), words.style_in(p["prompt"]), p["count"]
+    prompt = f"{p['prompt']}\n{words.legend(refs, p['loras'])}\n{words.style(style)} No text, no borders."
+    pictures = [w.pic(r["role"]) for r in refs]
+    made: list[Image.Image] = []
+    low = 45 if BEST and style in words.REAL else 98
+    loras = own_loras(w, c.klein()[2]) if w.model == "flux" else []
+    for i in range(n):
+        w.part(low * i / n, low * (i + 1) / n, f"Making still {i + 1} of {n}")
+        if w.model == "flux":
+            made.append(await w.draw(flows.klein(prompt, [w.lay(x) for x in pictures], *size, seed + i, loras)))
+        else:
+            made.append(await w.qwen(prompt, pictures[:3], size, seed + i, full=True))
+    for i, im in enumerate(await finish_stills(w, made, style, low)):
+        w.give(f"pic-{i}", im)
+
+
+async def image(w: Work) -> None:
+    p, seed = w.params, seed_of(w)
+    n, size, style = p["count"], (p["width"], p["height"]), words.style_in(p["prompt"])
+    pictures = [w.pic(r) for r in w.many("pic-")]
+    low = 70 if BEST and style in words.REAL else 98
+    for i in range(n):
+        w.part(low * i / n, low * (i + 1) / n, f"Making picture {i + 1} of {n}")
+        prompt = f"{p['prompt']}\n{words.style(style)}"
+        if w.model == "flux":
+            im = await w.draw(flows.klein(prompt, [w.lay(x) for x in pictures], *size, seed + i))
+        else:
+            im = await w.qwen(prompt, pictures[:3], size, seed + i, full=True)
+        w.out[f"pic-{i}.webp"] = pics.webp(im)
+    if low < 98 and c.have("detail"):
+        for i in range(n):
+            w.part(low + 29 * i / n, low + 29 * (i + 1) / n, f"Adding detail, {i + 1} of {n}")
+            im = pics.rgb(w.out[f"pic-{i}.webp"])
+            big = pics.snap(im.width * 1.5, im.height * 1.5)
+            w.give(f"pic-{i}", await w.draw(flows.detail_picture(w.lay(im), *big, seed + i)))
+
+
+# ---------- Video ----------
+CHUNK, SHARED = 81, 5
+
+
+async def sharpen(w: Work, video: bytes, width: int, height: int, fps: float, low: float, high: float) -> bytes:
+    """Adds real detail to a video, piece by piece so that long shots fit into memory."""
+    parts = await pics.split(video, CHUNK, SHARED)
+    done = []
+    for i, part in enumerate(parts):
+        span = (high - low) / len(parts)
+        w.part(low + span * i, low + span * (i + 1), f"Adding detail, part {i + 1} of {len(parts)}")
+        flow = flows.detail_movie(w.lay(part, "mov"), width, height, fps, 7, w.vram >= 32)
+        done.append((await w.run(flow))["out"][0])
+    return await pics.blend(done, fps, SHARED)
+
+
+def finished_size(width: int, height: int) -> tuple[int, int]:
+    """1344 × 768 becomes 1904 × 1088: enough for a 1080p film."""
+    k = 1088 / min(width, height)
+    return pics.snap(width * k, height * k)
+
+
+async def video(w: Work) -> None:
+    p, seed, sec = w.params, seed_of(w), float(w.params["sec"])
+    style = words.style_in(p["prompt"])
+    real, detail = style in words.REAL, BEST and c.have("detail")
+    top = 70 if detail else 97
+    if w.model == "h3":
+        made = await video_h3(w, p, seed, sec, real, top)
+    else:
+        made = await video_wan(w, p, seed, sec, top)
+    sound = made if w.model == "h3" and p["sound"] else None
+    if detail:
+        made = await sharpen(w, made, *finished_size(p["width"], p["height"]), 24, top, 97)
+    w.part(97, 99, "Finishing the take")
+    w.out["take.mp4"] = await pics.finish(made, sec, sound, silent=sound is None)
+    w.meta["sec"] = sec
+
+
+async def video_h3(w: Work, p: dict, seed: int, sec: float, real: bool, top: float) -> bytes:
+    limit = 1_050_000 if w.vram < 32 else 2_000_000
+    size = pics.snap(p["width"], p["height"], 32, min(p["width"] * p["height"], limit))
+    prompt, sheets = p["prompt"], []
+    refs = [r for r in p.get("refs", []) if r["role"] in w.files]
+    # Xora numbers the people first and the place after them. Every person becomes one sheet of face and body.
+    names = list(dict.fromkeys(r["name"] for r in refs if r["what"] in ("body", "face")))
+    for name in names:
+        own = [r for kind in ("face", "body") for r in refs if r["name"] == name and r["what"] == kind]
+        sheets.append(pics.side_by_side([w.pic(r["role"]) for r in own]))
+    sheets += [w.pic(r["role"]) for r in refs if r["what"] not in ("body", "face")]
+    voices = []
+    for i, v in enumerate(p.get("voices", [])[:3]):
+        if v["role"] in w.files:
+            voices.append(w.lay(await pics.wav(w.files[v["role"]], 32000, 12), "wav"))
+            who = names.index(v["name"]) + 1 if v["name"] in names else None
+            prompt += f"\n<Audio {i + 1}> is the voice of {f'<Subject {who}>' if who else v['name']}."
+    loras = own_loras(w, "h3")
+    handles = {r["role"].rsplit("-", 1)[0]: r["name"] for r in refs if r["what"] in ("body", "face")}
+    for x in p.get("loras", []):
+        name = handles.get(x["name"].removeprefix("xora_"))
+        if name in names:
+            prompt += f"\n<Subject {names.index(name) + 1}> is {x['name']}."
+    if real and c.have("real"):
+        loras.append((c.H3_REAL.name, 0.7))
+        prompt = "r34l1sm " + prompt
+    w.part(0, top, "Making the video")
+    first = w.lay(pics.fit(w.pic("first"), *size))
+    last = w.lay(pics.fit(w.pic("last"), *size)) if "last" in w.files else None
+    flow = flows.h3(
+        prompt, *size, sec, seed, first, last, [w.lay(s) for s in sheets], voices, loras, bool(p["sound"]), not BEST
+    )
+    return (await w.run(flow))["out"][0]
+
+
+async def video_wan(w: Work, p: dict, seed: int, sec: float, top: float) -> bytes:
+    big = w.model == "wanf"
+    size = pics.snap(p["width"], p["height"], 16, min(p["width"] * p["height"], 1_050_000 if big else 925_000))
+    loras = []
+    for i, x in enumerate(p.get("loras", [])):
+        data = w.files.get(x["role"])
+        if not data:
+            continue
+        if train.made_for(data) not in ("", "wan"):
+            raise Failed(f"The training of {x['name'].removeprefix('xora_')} was made for another engine. Train it for Wan 2.2.")
+        high, low = await think(train.unpack, data)
+        names = (put(f"mine-{i}-high.safetensors", high, "loras"), put(f"mine-{i}-low.safetensors", low, "loras"))
+        loras.append((*names, float(x["weight"])))
+    passes = max(1, int(p["passes"]))
+    parts, frame = [], pics.fit(w.pic("first"), *size)
+    for i in range(passes):
+        w.part(top * i / passes, top * (i + 1) / passes, f"Making the video{f', part {i + 1} of {passes}' if passes > 1 else ''}")
+        end = w.lay(pics.fit(w.pic("last"), *size)) if "last" in w.files and i == passes - 1 else None
+        flow = flows.wan(p["prompt"], *size, sec / passes, seed + i, w.lay(frame), end, loras, big, not BEST)
+        got = await w.run(flow)
+        parts.append(await pics.at_size(got["out"][0], *size, 24))
+        frame = pics.rgb(got["end"][0])
+    return await pics.join(parts)
+
+
+async def lips(w: Work) -> None:
+    lines, take = w.params["lines"], w.files["take"]
+    with pics.Room() as r:
+        (r / "t").write_bytes(take)
+        info = await pics.probe(r / "t")
+    sec, area = info["sec"], 832 * 480 if w.vram < 40 else 1280 * 720
+    size = pics.snap(info["w"], info["h"], 16, min(area, info["w"] * info["h"]))
+    frames = max(5, math.ceil(sec * 25))
+    w.part(0, 4, "Preparing the voices")
+    small = await pics.at_size(take, *size, 25)
+    names = list(dict.fromkeys(x["name"] for x in lines))
+    boxes = await speakers(w, small, names) if len(names) == 2 else []
+    who = {n: i for i, n in enumerate(names)} if boxes else dict.fromkeys(names, 0)
+    sounds, together = await pics.tracks(
+        [(who[x["name"]], w.files[x["role"]]) for x in lines], frames / 25, 2 if boxes else 1
+    )
+    masks = []
+    for x0, x1 in boxes:
+        m = Image.new("L", size, 0)
+        m.paste(255, (x0, 0, x1, size[1]))
+        masks.append(w.lay(m.convert("RGB")))
+    detail = BEST and c.have("detail")
+    w.part(4, 70 if detail else 96, "Matching the lips")
+    flow = flows.talk(
+        "The person speaks with natural movement of the lips, jaw and face. The camera, the light and the place stay the same.",
+        w.lay(small, "mov"), *size, frames, [w.lay(s, "wav") for s in sounds], masks, seed_of(w),
+    )  # fmt: skip
+    made = (await w.run(flow))["out"][0]
+    if detail:
+        made = await sharpen(w, made, *pics.snap(info["w"], info["h"]), 25, 70, 97)
+    w.part(97, 99, "Finishing the take")
+    w.out["take.mp4"] = await pics.speak_over(made, take, together, sec)
+
+
+async def speakers(w: Work, take: bytes, names: list[str]) -> list[tuple[int, int]]:
+    """Which side of the picture belongs to whom. Empty when two people cannot be told apart."""
+    if not c.have("aura"):
+        return []
+    shown = [array(pics.rgb(f)) for f in await pics.frames_of(take, 4)]
+    handles = {x["name"]: x.get("who", "") for x in w.params["lines"]}
+    known = {}
+    for n in names:
+        faces = [array(w.pic(r)) for r in w.files if handles[n] and r.startswith(f"face-{handles[n]}-")]
+        known[n] = await think(EYES.learn, faces) if faces else np.zeros((0, 512))
+    for frame in shown:
+        at: dict[str, float] = {}
+        if all(len(k) for k in known.values()):
+            at = {n: float(f.points[:, 0].mean()) for n, (f, _) in (await think(EYES.match, frame, known)).items()}
+        else:
+            found = sorted(float(f.points[:, 0].mean()) for f in (await think(EYES.find, frame))[:2])
+            at = dict(zip(names, found, strict=False))
+        if len(at) == 2:
+            wide, middle = frame.shape[1], round(sum(at.values()) / 2)
+            return [(0, middle) if at[n] == min(at.values()) else (middle, wide) for n in names]
+    return []
+
+
+async def clip(w: Work) -> None:
+    w.params.setdefault("refs", [])
+    w.params.setdefault("loras", [])
+    await video(w)
+
+
+# ---------- Checking and repairing ----------
+async def known_people(w: Work, handles: list[str]) -> dict[str, list[np.ndarray]]:
+    return {h: [array(w.pic(r)) for r in w.files if r.startswith(f"face-{h}-")] for h in handles}
+
+
+async def check(w: Work) -> None:
+    w.part(0, 98, "Comparing faces and place")
+    faces = await known_people(w, w.params["people"])
+    people = {h: await think(EYES.learn, p) for h, p in faces.items()}
+    place = array(w.pic("place")) if w.params["place"] and "place" in w.files else None
+    subjects, scores = w.many("subject-"), []
+    for i, role in enumerate(subjects):
+        data = w.files[role]
+        shown = await pics.frames_of(data, 10) if pics.is_video(data) else [data]
+        frames = [array(pics.rgb(f)) for f in shown]
+        scores.append({
+            "faces": await think(EYES.score, frames, people),
+            "place": await think(EYES.place, frames, place) if place is not None else None,
+        })  # fmt: skip
+        w.tell((i + 1) / len(subjects))
+    w.meta["scores"] = scores
+
+
+async def repair(w: Work) -> None:
+    if not c.have("swap"):
+        raise Failed("Face repair is not installed on this server. Install HyperSwap, or try another seed.")
+    take, handles = w.files["take"], w.params["people"]
+    faces = await known_people(w, handles)
+    people = {h: await think(EYES.learn, p) for h, p in faces.items()}
+    identity = {h: await think(EYES.identity, p) for h, p in faces.items()}
+    w.part(0, 45, "Repairing the face")
+    with pics.Room() as r:
+        (r / "t").write_bytes(take)
+        info = await pics.probe(r / "t")
+        size, total = (info["w"], info["h"]), max(1, round(info["sec"] * info["fps"]))
+
+        def mend_take() -> int:
+            sink, mended, last = pics.writer(r / "o.mov", *size, info["fps"]), 0, {}
+            assert sink.stdin
+            try:
+                for i, frame in enumerate(pics.frames(r / "t", *size)):
+                    for name, (face, score) in EYES.match(frame, people).items():
+                        points, before = face.points, last.get(name)
+                        # Small jumps of the found points would make the face tremble.
+                        if before is not None and np.abs(points - before).mean() < 0.05 * face.width:
+                            points = 0.6 * points + 0.4 * before
+                        last[name] = points
+                        if identity[name] is not None and score >= 0.15:
+                            frame = EYES.mend(frame, points, identity[name])
+                            mended += 1
+                    sink.stdin.write(frame.tobytes())
+                    if i % 8 == 0:
+                        w.tell(i / total)
+            finally:
+                sink.stdin.close()
+                sink.wait()
+            return mended
+
+        if not await think(mend_take):
+            raise Failed("The face is too small or turned away in this take, so it cannot be repaired. Try another seed.")
+        made = (r / "o.mov").read_bytes()
+    w.marks.add(c.BY_ID["swap"].name)
+    if BEST and c.have("detail"):
+        made = await sharpen(w, made, *pics.snap(*size), info["fps"], 45, 97)
+    w.part(97, 99, "Finishing the take")
+    w.out["take.mp4"] = await pics.finish(made, info["sec"], take)
+
+
+# ---------- Voices ----------
+async def speak(w: Work) -> None:
+    p = w.params
+    w.part(5, 95, "Speaking the line")
+    await w.comfy.free()
+    sample = await pics.wav(w.files["sample"], 24000)
+    w.out["line.wav"] = await helpers.speak(w.model, p["text"], p["lang"], p["feeling"], p["sampleText"], sample)
+    with pics.Room() as r:
+        (r / "l.wav").write_bytes(w.out["line.wav"])
+        w.meta["sec"] = round((await pics.probe(r / "l.wav"))["sec"], 2)
+
+
+# ---------- Reading ----------
+async def ask(w: Work, prompt: str, pictures: list[Image.Image], longest: int) -> dict | list:
+    """Asks the text model and expects JSON. Two tries, because models sometimes talk around it."""
+    for n in range(2):
+        got = (await w.run(flows.read(prompt, [w.lay(x) for x in pictures], longest, 11 + n)))["out"][0].decode()
+        found = re.search(r"[\[{].*[\]}]", re.sub(r"<think>.*?</think>", "", got, flags=re.S), re.S)
+        try:
+            if found:
+                return json.loads(found[0])
+        except ValueError:
+            pass
+    raise Failed("The text model gave an answer that Xora cannot use. Try again.")
+
+
+async def sort(w: Work) -> None:
+    roles, groups, people = w.many("img-"), [], []
+    idea = w.params.get("idea", "").strip()
+    for i, role in enumerate(roles):
+        w.part(98 * i / len(roles), 98 * (i + 1) / len(roles), f"Sorting image {i + 1} of {len(roles)}")
+        im = w.pic(role)
+        got = await ask(
+            w,
+            "This image was collected for a movie. Answer with JSON only: "
+            '{"group": "person" | "clothes" | "place" | "still", "name": "2 to 4 words"}. '
+            '"person": it shows one person, to be used as a character. "clothes": a piece of clothing or an accessory '
+            'without a person. "place": a location, with nobody important in it. "still": a finished scene with people '
+            "in a place. The name says what is seen, without guessing who a person is."
+            + (f" The movie idea: {idea[:600]}" if idea else ""),
+            [im], 120,
+        )  # fmt: skip
+        got = got if isinstance(got, dict) else {}
+        group = got.get("group") if got.get("group") in ("person", "clothes", "place", "still") else "still"
+        name = str(got.get("name", ""))[:40].strip()
+        if group == "person":
+            name = await same_name(im, people)
+        groups.append({"role": role, "group": group, "name": name or f"{group.capitalize()} {i + 1}"})
+    w.meta["groups"] = groups
+
+
+async def same_name(im: Image.Image, people: list[np.ndarray]) -> str:
+    """Pictures of one face get one name: Person 1, Person 2 …"""
+    line = await think(EYES.learn, [array(im)]) if c.have("aura") else []
+    if len(line):
+        for n, known in enumerate(people):
+            if len(known) and float((known @ line[0]).max()) > SAME:
+                people[n] = np.concatenate([known, line])
+                return f"Person {n + 1}"
+    people.append(line if len(line) else np.zeros((0, 512)))
+    return f"Person {len(people)}"
+
+
+FRAMES = (
+    "Extreme wide", "Wide", "Full body", "Medium wide", "Medium", "Medium close-up", "Close-up", "Extreme close-up",
+    "Insert detail", "Two shot", "Group shot",
+)  # fmt: skip
+TYPES = (
+    "Emotional", "Romantic", "Action", "Suspense", "Horror", "Comedy", "Drama", "Dialogue", "Chase", "Fight", "Dream",
+    "Flashback", "Montage", "Establishing", "Reveal", "Musical",
+)  # fmt: skip
+
+
+async def script(w: Work) -> None:
+    p, shots = w.params, []
+    # Long texts are read scene by scene.
+    pieces, piece = [], ""
+    for block in re.split(r"\n\s*\n", p["text"].strip()):
+        if len(piece) + len(block) > 3500 and piece:
+            pieces.append(piece)
+            piece = ""
+        piece += block + "\n\n"
+    pieces.append(piece)
+    for i, text in enumerate(pieces):
+        w.part(98 * i / len(pieces), 98 * (i + 1) / len(pieces), f"Reading part {i + 1} of {len(pieces)}")
+        got = await ask(
+            w,
+            "Break this text into film shots. Answer with JSON only, a list of "
+            '{"title": "3 to 6 words", "people": [names], "place": "name", "type": one type, "frame": one framing, '
+            '"action": "what is seen, one or two sentences in English", "lines": [{"who": name, "text": "the exact words"}]}. '
+            f"Types: {', '.join(TYPES)}. Framings: {', '.join(FRAMES)}. "
+            f"Known people: {', '.join(p['people']) or 'none'}. Known places: {', '.join(p['places']) or 'none'}. "
+            f"Dialogue stays in {p['lang']}, word for word. {p['note'].strip()}\n\nText:\n{text}",
+            [], 6000,
+        )  # fmt: skip
+        for s in got if isinstance(got, list) else got.get("shots", []):
+            if not isinstance(s, dict) or not str(s.get("title", "")).strip():
+                continue
+            lines = [x for x in s.get("lines") or [] if isinstance(x, dict) and str(x.get("text", "")).strip()]
+            shots.append({
+                "title": str(s["title"])[:80],
+                "people": [str(n) for n in s.get("people") or []][:8],
+                "place": str(s.get("place") or "")[:80],
+                "type": s.get("type") if s.get("type") in TYPES else "Drama",
+                "frame": s.get("frame") if s.get("frame") in FRAMES else "Medium",
+                "action": str(s.get("action") or "")[:1000],
+                "lines": [{"who": str(x.get("who", "")), "text": str(x["text"])} for x in lines],
+            })  # fmt: skip
+    if not shots:
+        raise Failed("No shots were found in this text.")
+    w.meta["shots"] = shots[:100]
+
+
+KINDS: dict[str, Callable[[Work], Awaitable[None]]] = {
+    "cards": cards, "edit": edit, "figure": figure, "look": look, "item": item, "views": views, "set3d": set3d,
+    "train": train.run, "speak": speak, "still": still, "video": video, "lips": lips, "check": check, "repair": repair,
+    "image": image, "clip": clip, "sort": sort, "script": script,
+}  # fmt: skip

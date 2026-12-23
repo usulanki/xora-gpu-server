@@ -1,0 +1,411 @@
+{
+ "Comfy-Org/BiRefNet": {
+  "rev": "884af709e9b795d89dafbf97f29c8d6a2386f5c6",
+  "files": {
+   "background_removal/birefnet.safetensors": [
+    444473596,
+    "9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154"
+   ]
+  }
+ },
+ "Comfy-Org/MiniMax-H3": {
+  "rev": "4b53a35191437de05370da548e59aeabe2a5a09a",
+  "files": {
+   "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors": [
+    20970379616,
+    "e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a"
+   ],
+   "diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors": [
+    20970379616,
+    "9255f52b6677845ad238f20dfaafa94727053694127ab7f255c048f0f9365779"
+   ],
+   "text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors": [
+    15687142551,
+    "35a88d51044231fe332301d7a62aa81e3f2cba62febeb446e2c1e3e0ef76f2c6"
+   ],
+   "vae/minimax_h3_audio_vae_fp32.safetensors": [
+    605254808,
+    "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48"
+   ],
+   "vae/minimax_h3_video_vae_fp16.safetensors": [
+    5207808496,
+    "7c1f131492e7eddacaac9069a61b81bdd39de5cc96561e677c5eab1cdce5e522"
+   ],
+   "vae/minimax_h3_video_vae_int8_convrot.safetensors": [
+    2811065184,
+    "52a2c8c73583c86e4f41cdcce3a6ad0ea562987bc0bf3d60a0cef5f5c8e60c0e"
+   ]
+  }
+ },
+ "Comfy-Org/Qwen-Image-Edit_ComfyUI": {
+  "rev": "f68ace85e60b4a02a323e394253731947657b7d2",
+  "files": {
+   "split_files/diffusion_models/qwen_image_edit_2509_fp8mixed.safetensors": [
+    20533579421,
+    "c742e8c584c11f65d846816b334d2c25a89e0a196d2790a813c6bf943e40a492"
+   ],
+   "split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors": [
+    20533762817,
+    "c9fdc158e46d3b61ef75f21ae866ca2fe808bf4a53643120d1c1e87c19280a4e"
+   ],
+   "split_files/loras/Qwen-Image-Edit-2509-Light-Migration.safetensors": [
+    236117032,
+    "202d76cfbf0f8e670154ef300b0f28e4a4bfdb94dd91a535f6ab73769314ae3f"
+   ],
+   "split_files/loras/Qwen-Image-Edit-2509-Relight.safetensors": [
+    236117032,
+    "2a11c2b74ce0965abf35a8c8db52305072e970a689ca904b5a5b5a94d0aab86c"
+   ]
+  }
+ },
+ "Comfy-Org/Qwen-Image_ComfyUI": {
+  "rev": "1f12b17be14c89b026c51a91d67c32f84bb047bc",
+  "files": {
+   "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors": [
+    9384670680,
+    "cb5636d852a0ea6a9075ab1bef496c0db7aef13c02350571e388aea959c5c0b4"
+   ],
+   "split_files/vae/qwen_image_vae.safetensors": [
+    253806246,
+    "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f"
+   ]
+  }
+ },
+ "Comfy-Org/Qwen3-VL": {
+  "rev": "6676014092425d9eb192d4f2974b5f04d5d6ca02",
+  "files": {
+   "text_encoders/qwen3vl_8b_fp8_scaled.safetensors": [
+    10588637512,
+    "4ba424cf62e51392e4d1a39933e803706f4e823c1065f36aaf149c6453f66bcd"
+   ]
+  }
+ },
+ "Comfy-Org/SeedVR2": {
+  "rev": "a31b4bb015e3c4c5e0f518cfbe071c808e3929ce",
+  "files": {
+   "diffusion_models/seedvr2_3b_int8_convrot.safetensors": [
+    3458259704,
+    "c3dec8bcc5916843a8a858572970597462e1f2dc598d6dfd818f6cd40f53a157"
+   ],
+   "diffusion_models/seedvr2_7b_int8_convrot.safetensors": [
+    8334897976,
+    "5aa0d25fc9d35e449b659d0c9a5dcb22e2a4fa04032101b95a39da42b32c1be6"
+   ],
+   "vae/ema_vae_fp16.safetensors": [
+    501324814,
+    "20678548f420d98d26f11442d3528f8b8c94e57ee046ef93dbb7633da8612ca1"
+   ],
+   "vae/seedvr2_ema_vae_fp16.safetensors": [
+    501324814,
+    "20678548f420d98d26f11442d3528f8b8c94e57ee046ef93dbb7633da8612ca1"
+   ]
+  }
+ },
+ "Comfy-Org/TRELLIS.2": {
+  "rev": "430a9d09b2416687018c8fe8edced2ad4858a439",
+  "files": {
+   "clip_vision/dino_v3_vit_l.safetensors": [
+    1212559776,
+    "5cb785e458de7c460579082418af81f5c62380c181599344bdc60898c63468ee"
+   ],
+   "diffusion_models/trellis_2_int8_convrot.safetensors": [
+    5253048192,
+    "d01952ad137213f6a868f86b6b877026276f84af5eec23069217475a0bad3a31"
+   ],
+   "vae/trellis_2_shape_vae_bf16.safetensors": [
+    1095844024,
+    "de0cb4949a76c59ee5c091a995a69bcc8c51d5aeda939f0c641a50d2a72341f4"
+   ],
+   "vae/trellis_2_texture_vae_bf16.safetensors": [
+    948461364,
+    "714e5ebf094a610e12a8e3b5175c18a62f37f6ea4218acb6073644456b73ab0e"
+   ]
+  }
+ },
+ "Comfy-Org/Wan_2.1_ComfyUI_repackaged": {
+  "rev": "d6258323e18f14c60d37899da97ca555f3118259",
+  "files": {
+   "split_files/diffusion_models/wan2.1_i2v_480p_14B_fp8_scaled.safetensors": [
+    16401356938,
+    "b2de21b99b2e72cb0ff15253b07e926f26e7cf1b7e229efc32f94ad1f1ed9395"
+   ],
+   "split_files/model_patches/wan2.1_infiniteTalk_multi_fp16.safetensors": [
+    5124439112,
+    "4c2486cdfb6ff9a9f27408e98e11e20619136933b20411e0c365b1e84075d195"
+   ],
+   "split_files/model_patches/wan2.1_infiniteTalk_single_fp16.safetensors": [
+    5125258232,
+    "bf212c5c647eaf1c019b2158d2edf4a360d97e38b746c4bac994fee485e09fc3"
+   ]
+  }
+ },
+ "Comfy-Org/Wan_2.2_ComfyUI_Repackaged": {
+  "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
+  "files": {
+   "split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp16.safetensors": [
+    28577914792,
+    "c21c21efa368d529a982a7d89dd11d86608b5937cae9a125d0ffe5491918a100"
+   ],
+   "split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors": [
+    14294742832,
+    "6122e79d55e0f235698d11d657f3b196c5273c830da00b2b013c5a048d5e6a42"
+   ],
+   "split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp16.safetensors": [
+    28577914792,
+    "edb89340c8a6fbf1a70e76a839ae01eaf7d289f05ea1ebd6b1a3fc6f533826e9"
+   ],
+   "split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors": [
+    14294742832,
+    "5471a457b6ac404202a5fbe6c11595a3d5641fc766b00f38763f72303fffc21e"
+   ],
+   "split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors": [
+    1226977424,
+    "d176c808d6fc461999b68e321efcb7501b20b8c3797523ed0df14f7d1deff11e"
+   ],
+   "split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors": [
+    1226977424,
+    "024f21de095bc8fad9809ded3e9e49a2e170dcf27075da8145ba7d60d8aab7f9"
+   ],
+   "split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors": [
+    6735906897,
+    "c3355d30191f1f066b26d93fba017ae9809dce6c627dda5f6a66eaa651204f68"
+   ],
+   "split_files/vae/wan_2.1_vae.safetensors": [
+    253815318,
+    "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b"
+   ]
+  }
+ },
+ "Comfy-Org/flux2-klein": {
+  "rev": "5b3abca5c0dc1ecd4eaf3340868d09063fc1c965",
+  "files": {
+   "split_files/diffusion_models/flux-2-klein-4b.safetensors": [
+    7751105712,
+    "ec3d4e733a771f61c052fb4856c48b336c55eaf2c65487c2a1faeb9bbda7a343"
+   ],
+   "split_files/diffusion_models/flux-2-klein-base-4b.safetensors": [
+    7751105712,
+    "9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92"
+   ],
+   "split_files/text_encoders/qwen_3_4b.safetensors": [
+    8044982048,
+    "6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a"
+   ],
+   "split_files/vae/flux2-vae.safetensors": [
+    336211292,
+    "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"
+   ]
+  }
+ },
+ "Comfy-Org/flux2-klein-9B": {
+  "rev": "1138ce884c8e977cdacacbe779784fec4426bb3f",
+  "files": {
+   "split_files/text_encoders/qwen_3_8b_fp8mixed.safetensors": [
+    8664848742,
+    "abad16806e0cbabc54e0325d6565847443fe396d5f0be38bb3cd3fe75a1201d6"
+   ],
+   "split_files/vae/flux2-vae.safetensors": [
+    336211292,
+    "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"
+   ]
+  }
+ },
+ "Comfy-Org/frame_interpolation": {
+  "rev": "aa7009be4d1471ea0bac91d6fe4d7e4b637cbbfc",
+  "files": {
+   "frame_interpolation/film_net_fp16.safetensors": [
+    68882302,
+    "f226e51375dc839d4b40e5c3d63da560dd1ea1c962364ec78f5adf2d05db05c0"
+   ]
+  }
+ },
+ "Kijai/WanVideo_comfy": {
+  "rev": "8260d429d19fd7a72304cad059160b95d843913f",
+  "files": {
+   "Lightx2v/lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors": [
+    738005744,
+    "85c4a61c30e0497aa44b91d93a893b624708461a56fe5485183b28fa07e2dfb3"
+   ]
+  }
+ },
+ "Kijai/wav2vec2_safetensors": {
+  "rev": "87847d3bc53702afda44078249e7c33e867827c4",
+  "files": {
+   "wav2vec2-chinese-base_fp16.safetensors": [
+    190115368,
+    "000813e441020f18cff844c969d2d5d4adc2a5ce46b2db1f23950b05d88805b4"
+   ]
+  }
+ },
+ "black-forest-labs/FLUX.2-klein-9b-fp8": {
+  "rev": "4d7225e69b516f7dc74779d1f6602abbe6ab4647",
+  "files": {
+   "flux-2-klein-9b-fp8.safetensors": [
+    9433061528,
+    "865ba09f5b4c3cbd3468a4bd3acb9fcb2f8740c54317482f0bcd4ed1d3655cee"
+   ]
+  }
+ },
+ "black-forest-labs/FLUX.2-klein-base-4B": {
+  "rev": "a3b4f4849157f664bdbc776fd7453c2783562f4d",
+  "files": {
+   "flux-2-klein-base-4b.safetensors": [
+    7751105712,
+    "9c5fed22b76baea749d88fc2abe3ad53245e7b21a0d353a762665eea00043b92"
+   ]
+  }
+ },
+ "black-forest-labs/FLUX.2-klein-base-9B": {
+  "rev": "8e4154e4c94c6eb08644d0761d404e1c28d325c2",
+  "files": {
+   "flux-2-klein-base-9b.safetensors": [
+    18157185168,
+    "4a54fad7f5f741b99eee217198daac20b8d8e515e2a1f5b064fd51cf074f95bd"
+   ]
+  }
+ },
+ "facefusion/models-3.0.0": {
+  "rev": "728b9659bd9691bf32cbf7f61af478d94b7ba81e",
+  "files": {
+   "arcface_w600k_r50.onnx": [
+    174388474,
+    "f1f79dc3b0b79a69f94799af1fffebff09fbd78fd96a275fd8f0cbbea23270d1"
+   ]
+  }
+ },
+ "facefusion/models-3.3.0": {
+  "rev": "6271ab1c4619ceb2e534d65e0ec973f22a9aec38",
+  "files": {
+   "hyperswap_1a_256.onnx": [
+    402742682,
+    "c0e98a8a03a238f461ed3d2570e426b49f46745ee400854a60dceeb70c246add"
+   ]
+  }
+ },
+ "fal/AuraFace-v1": {
+  "rev": "af6d057c9b0ec4071d4c49c80e3539258798b609",
+  "files": {
+   "glintr100.onnx": [
+    260694151,
+    "a7933ea5330113b01c9b60351d8f4c33003f145d8470ac5f0e52ee2effe25c60"
+   ],
+   "scrfd_10g_bnkps.onnx": [
+    16923827,
+    "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91"
+   ]
+  }
+ },
+ "fal/MiniMax-H3-Realism-People-LoRA": {
+  "rev": "039cc8579d7aa357a882d7f4111b25da4f72dccc",
+  "files": {
+   "h3-realism-people-t2v-i2v-r2v.safetensors": [
+    131229656,
+    "acc529601d2da117fb81179e76c56e488a3beab1171659d305f04fa3655b787e"
+   ]
+  }
+ },
+ "fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA": {
+  "rev": "e3066224ab74263f4a5b6179cd1a3b0a15577e44",
+  "files": {
+   "qwen-image-edit-2511-multiple-angles-lora.safetensors": [
+    295140688,
+    "42426ded4e25fd22879d9e198b857556445ef4ca56e8da3246d0345155bb6765"
+   ]
+  }
+ },
+ "lightx2v/Minimax-h3-Turbo": {
+  "rev": "ff0edf44b7a96e1b1b4a0c84287dfe9f6a7d133e",
+  "files": {
+   "minimax_h3_fl2v_turbo_8step_v1.2_768p_comfyui_bf16.safetensors": [
+    2115772012,
+    "2d8e2235c2f24c44507ab762f7b48e6f80dcd6cca3d304b9eb80212be2d93fd2"
+   ],
+   "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors": [
+    1956193000,
+    "e56863a7524e0300729cbb7b64cc8b548d90698c1abbf7d83898b0122fbe1e81"
+   ]
+  }
+ },
+ "lightx2v/Qwen-Image-Edit-2511-Lightning": {
+  "rev": "107d238d68b8387e32843d0b4a2e24ceb0d3ad86",
+  "files": {
+   "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors": [
+    849608296,
+    "22226e8d05d354bb356627d428809f5afd7819399b077238a2b70a82883a904f"
+   ],
+   "Qwen-Image-Edit-2511-Lightning-8steps-V1.0-bf16.safetensors": [
+    849608296,
+    "a9e81a58a78f260f67b337a6f615e8fa4cd3bc79847c77b7d61a581b789b1ba8"
+   ]
+  }
+ },
+ "lightx2v/Qwen-Image-Lightning": {
+  "rev": "d468c534b360e0754c6bf9e38ed49e1e09cd2e2a",
+  "files": {
+   "Qwen-Image-Edit-2509/Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16.safetensors": [
+    849608296,
+    "2a32ce938ec71db2b49a817b4844ae86995569518dea56ee0ddc209cbe8e1377"
+   ]
+  }
+ },
+ "onnx-community/dinov2-base-ONNX": {
+  "rev": "9a1732c724ef0847dcedf00d3d5a93f61dea0370",
+  "files": {
+   "onnx/model.onnx": [
+    346608174,
+    "f16115e628d65b7cc7b1e16c504e2af682169aabf3fff4edfe906118f522e204"
+   ]
+  }
+ },
+ "ostris/accuracy_recovery_adapters": {
+  "rev": "daf7bdfa5878178b1bde518336ad672dd914bdae",
+  "files": {
+   "wan22_14b_i2v_torchao_uint4.safetensors": [
+    311804040,
+    "b5c5cd2d232ff37fbd866d20eac632067f3a6bf5d4eb5b125b6c09479fd851bd"
+   ]
+  }
+ },
+ "ostris/minimax_h3_training_adapter": {
+  "rev": "e4e119caa391053286145e48ebbaf0e0c00293d3",
+  "files": {
+   "minimax_h3_ref2va_training_adapter_v3.safetensors": [
+    310168552,
+    "ac9e6994c91e0bb2b84ea6fd5e63c5f9e43b4d1abadc3723bb25f30b87adfb34"
+   ]
+  }
+ },
+ "Qwen/Qwen3-TTS-12Hz-1.7B-Base": {
+  "rev": "fd4b254389122332181a7c3db7f27e918eec64e3"
+ },
+ "ai4bharat/IndicF5": {
+  "rev": "fb652a96e508091045890dae5bb99fe511facbcf"
+ },
+ "charactr/vocos-mel-24khz": {
+  "rev": "0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21"
+ },
+ "tencent/HY-World-2.0": {
+  "rev": "d78a16c91c7a56488894a1c8de4f5c7cc28aa8b0"
+ },
+ "Qwen/Qwen3-8B": {
+  "rev": "b968826d9c46dd6066d109eabc6255188de91218"
+ },
+ "Qwen/Qwen3-4B": {
+  "rev": "1cfa9a7208912126459214e8b04321603b3df60c"
+ },
+ "ai-toolkit/flux2_vae": {
+  "rev": "3f679cf232e6d91d28396522d9502c31e8f7ccbe"
+ },
+ "ai-toolkit/Wan2.2-I2V-A14B-Diffusers-bf16": {
+  "rev": "e3dd7e66a41b0bc3e5540da73c28bc9ca002346e"
+ },
+ "ai-toolkit/umt5_xxl_encoder": {
+  "rev": "0dc787b18485f27e1eb5a678127868becc2401ef"
+ },
+ "ai-toolkit/wan2.1-vae": {
+  "rev": "1ec3f48e1ac74941bb0b9b61cb107de654c7af4b"
+ },
+ "MiniMaxAI/MiniMax-H3": {
+  "rev": "12253298adb81e36757eabebb81d2ba1c0cc70cc"
+ }
+}

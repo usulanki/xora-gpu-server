@@ -1,0 +1,269 @@
+"""Runs ComfyUI in the background, without its page, and hands it one workflow at a time.
+
+ComfyUI listens on this machine only. Its input, output, temp and user folders are in memory.
+"""
+
+import asyncio
+import contextlib
+import json
+import os
+import shutil
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+
+import aiohttp
+
+from .settings import COMFY, COMFY_PORT, MODELS, RAM, python
+
+
+class Failed(Exception):
+    """Something the user should read. Everything else becomes a general message."""
+
+
+class Out:
+    """One output of a node, used as an input of another."""
+
+    def __init__(self, node: str, slot: int = 0):
+        self.node, self.slot = node, slot
+
+    def __getitem__(self, slot: int) -> "Out":
+        return Out(self.node, slot)
+
+    def link(self) -> list:
+        return [self.node, self.slot]
+
+
+class Flow:
+    """A ComfyUI workflow, written as code: flow("VAEDecode", samples=x, vae=v)."""
+
+    def __init__(self) -> None:
+        self.nodes: dict[str, dict] = {}
+        self.wanted: dict[str, str] = {}
+
+    def __call__(self, kind: str, more: dict | None = None, **inputs) -> Out:
+        node = str(len(self.nodes) + 1)
+        every = {**inputs, **(more or {})}
+        self.nodes[node] = {
+            "class_type": kind,
+            "inputs": {k: v.link() if isinstance(v, Out) else v for k, v in every.items() if v is not None},
+        }
+        return Out(node)
+
+    def _save(self, name: str, kind: str, **inputs) -> None:
+        # A new prefix every time: ComfyUI skips a saving step it has seen before.
+        node = self(kind, filename_prefix=f"x{uuid.uuid4().hex[:12]}", **inputs)
+        self.wanted[name] = node.node
+
+    def pictures(self, name: str, images: Out) -> None:
+        self._save(name, "SaveImage", images=images)
+
+    def movie(self, name: str, images: Out, fps: float, audio: Out | None = None) -> None:
+        """ProRes, so that later steps do not lose quality."""
+        video = self("CreateVideo", images=images, fps=float(fps), audio=audio)
+        node = self(
+            "SaveVideo",
+            {"format": "mov", "format.codec": "prores"},
+            video=video,
+            filename_prefix=f"x{uuid.uuid4().hex[:12]}",
+        )
+        self.wanted[name] = node.node
+
+    def model_3d(self, name: str, mesh: Out) -> None:
+        self._save(name, "SaveGLB", mesh=mesh)
+
+    def words(self, name: str, text: Out) -> None:
+        self._save(name, "SaveText", text=text, format="txt")
+
+
+Tell = Callable[[float], None]
+
+
+class Comfy:
+    def __init__(self) -> None:
+        self.base = f"http://127.0.0.1:{COMFY_PORT}"
+        self.client = uuid.uuid4().hex
+        self.process: asyncio.subprocess.Process | None = None
+        self.web: aiohttp.ClientSession | None = None
+        self.last: list[str] = []
+        self.busy: str | None = None
+
+    # ---------- Starting and stopping ----------
+    async def start(self) -> None:
+        for d in ("in", "out", "temp", "user", "loras"):
+            (RAM / d).mkdir(parents=True, exist_ok=True)
+        # Your trained files are read from memory, next to the public add-ons on the disk.
+        paths = RAM / "paths.yaml"
+        paths.write_text(json.dumps({"xora": {"base_path": str(RAM), "loras": "loras"}}))
+        env = {
+            **os.environ,
+            "HF_HUB_OFFLINE": "1",
+            "TRANSFORMERS_OFFLINE": "1",
+            "DO_NOT_TRACK": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "TMPDIR": str(RAM / "temp"),
+        }
+        self.process = await asyncio.create_subprocess_exec(
+            str(python("main")), "main.py",
+            "--listen", "127.0.0.1", "--port", str(COMFY_PORT),
+            "--models-directory", str(MODELS),
+            "--input-directory", str(RAM / "in"), "--output-directory", str(RAM / "out"),
+            "--temp-directory", str(RAM / "temp"), "--user-directory", str(RAM / "user"),
+            "--database-url", "sqlite:///:memory:",
+            "--disable-metadata", "--disable-auto-launch", "--disable-all-custom-nodes", "--offline",
+            # The face tools of the server share the card with ComfyUI, so a little stays free for them.
+            "--reserve-vram", "1.5", "--preview-method", "none", "--extra-model-paths-config", str(paths),
+            cwd=COMFY, env=env, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )  # fmt: skip
+        self._reading = asyncio.create_task(self._read())
+        self.web = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=10))
+        for _ in range(600):
+            if self.process.returncode is not None:
+                raise Failed("ComfyUI stopped while starting:\n" + "\n".join(self.last[-15:]))
+            with contextlib.suppress(aiohttp.ClientError, OSError):
+                async with self.web.get(self.base + "/system_stats") as r:
+                    if r.status == 200:
+                        return
+            await asyncio.sleep(0.5)
+        raise Failed("ComfyUI did not start within 5 minutes.")
+
+    async def _read(self) -> None:
+        """Keeps the last lines in memory for an error message. Nothing is written to a log file."""
+        assert self.process and self.process.stdout
+        while line := await self.process.stdout.readline():
+            self.last = [*self.last[-60:], line.decode(errors="replace").rstrip()]
+
+    async def stop(self) -> None:
+        if self.web:
+            await self.web.close()
+        if self.process and self.process.returncode is None:
+            self.process.terminate()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.process.wait(), 15)
+            if self.process.returncode is None:
+                self.process.kill()
+
+    async def alive(self) -> None:
+        if self.process and self.process.returncode is not None:
+            await self.stop()
+            await self.start()
+
+    # ---------- One workflow ----------
+    async def run(self, flow: Flow, tell: Tell = lambda _: None) -> dict[str, list[bytes]]:
+        await self.alive()
+        try:
+            return await self._run(flow, tell)
+        except Failed as e:
+            if "memory" not in str(e).lower():
+                raise
+            # The graphics memory was full. Everything is unloaded and the step gets one more chance.
+            await self.free()
+            return await self._run(flow, tell)
+
+    async def _run(self, flow: Flow, tell: Tell) -> dict[str, list[bytes]]:
+        assert self.web
+        steps, done = max(1, len(flow.nodes)), set()
+        async with self.web.ws_connect(f"{self.base}/ws?clientId={self.client}", max_msg_size=0, heartbeat=30) as ws:
+            async with self.web.post(
+                self.base + "/prompt", json={"prompt": flow.nodes, "client_id": self.client}
+            ) as r:
+                answer = await r.json()
+            if r.status != 200 or answer.get("node_errors"):
+                raise Failed("ComfyUI did not accept the workflow: " + why_not(answer))
+            pid = self.busy = answer["prompt_id"]
+            try:
+                async for m in ws:
+                    if m.type is not aiohttp.WSMsgType.TEXT:
+                        continue
+                    e = json.loads(m.data)
+                    kind, d = e.get("type"), e.get("data", {})
+                    if d.get("prompt_id") not in (None, pid):
+                        continue
+                    if kind == "progress" and d.get("max"):
+                        # The long steps are the samplers, so their own count matters more than the number of nodes.
+                        tell(min(0.99, (len(done) + d["value"] / d["max"]) / steps))
+                    elif kind == "executing" and d.get("prompt_id") == pid:
+                        if d.get("node") is None:
+                            break
+                        done.add(d["node"])
+                    elif kind == "execution_success":
+                        break
+                    elif kind == "execution_interrupted":
+                        raise asyncio.CancelledError
+                    elif kind == "execution_error":
+                        text = f"{d.get('exception_type', '')} {d.get('exception_message', '')}"
+                        if "OutOfMemory" in text or "out of memory" in text.lower():
+                            raise Failed("The graphics memory of this server is too small for this step.")
+                        raise Failed(f"{d.get('node_type', 'A step')} failed: {d.get('exception_message', '').strip()}")
+                else:
+                    raise Failed("ComfyUI stopped in the middle of the work. " + " ".join(self.last[-3:]))
+            finally:
+                self.busy = None
+            async with self.web.get(f"{self.base}/history/{pid}") as r:
+                outputs = (await r.json()).get(pid, {}).get("outputs", {})
+            got = {name: self._collect(outputs.get(node, {})) for name, node in flow.wanted.items()}
+            async with self.web.post(self.base + "/history", json={"clear": True}):
+                pass
+            missing = [n for n, files in got.items() if not files]
+            if missing:
+                raise Failed(f"ComfyUI made nothing for {', '.join(missing)}.")
+            return got
+
+    def _collect(self, output: dict) -> list[bytes]:
+        files = []
+        for value in output.values():
+            for x in value if isinstance(value, list) else []:
+                if isinstance(x, dict) and "filename" in x and x.get("type") == "output":
+                    path = RAM / "out" / x.get("subfolder", "") / x["filename"]
+                    files.append(path.read_bytes())
+                    path.unlink()
+        return files
+
+    async def free(self) -> None:
+        """Takes every model out of the graphics memory, for the helpers that run beside ComfyUI."""
+        if not self.web or not self.process or self.process.returncode is not None:
+            return
+        async with self.web.post(self.base + "/free", json={"unload_models": True, "free_memory": True}):
+            pass
+        for _ in range(40):
+            async with self.web.get(self.base + "/prompt") as r:
+                if (await r.json()).get("exec_info", {}).get("queue_remaining", 0) == 0:
+                    break
+            await asyncio.sleep(0.25)
+        await asyncio.sleep(1)
+
+    async def interrupt(self) -> None:
+        if self.web and self.busy:
+            with contextlib.suppress(aiohttp.ClientError, OSError):
+                async with self.web.post(self.base + "/interrupt", json={}):
+                    pass
+
+    async def forget(self) -> None:
+        """Nothing of the last job stays: no history, no cached pictures, no files."""
+        if self.web and self.process and self.process.returncode is None:
+            with contextlib.suppress(aiohttp.ClientError, OSError):
+                async with self.web.post(self.base + "/free", json={"unload_models": False, "free_memory": True}):
+                    pass
+                async with self.web.post(self.base + "/queue", json={"clear": True}):
+                    pass
+                async with self.web.post(self.base + "/history", json={"clear": True}):
+                    pass
+        for d in ("in", "out", "temp", "loras"):
+            for x in (RAM / d).glob("*"):
+                shutil.rmtree(x, ignore_errors=True) if x.is_dir() else x.unlink(missing_ok=True)
+
+
+def why_not(answer: dict) -> str:
+    said = [answer.get("error", {}).get("message", "")] if isinstance(answer.get("error"), dict) else []
+    for node in (answer.get("node_errors") or {}).values():
+        said += [f"{node.get('class_type')}: {e.get('message')} ({e.get('details')})" for e in node.get("errors", [])]
+    return "; ".join(s for s in said if s)[:600] or "no reason given"
+
+
+def put(name: str, data: bytes, where: str = "in") -> str:
+    """Lays a file into one of ComfyUI's folders in memory. Returns the name to load it by."""
+    folder: Path = RAM / where
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_bytes(data)
+    return name

@@ -1,0 +1,67 @@
+"""Where things are, and the few choices a server has. Everything can be changed with an environment variable."""
+
+import os
+import shutil
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent.parent
+
+
+def _big() -> Path:
+    """Public model files need about 350 GB. Rented servers often keep a large disk at /workspace."""
+    if os.environ.get("XORA_BIG"):
+        return Path(os.environ["XORA_BIG"]).resolve()
+    work = Path("/workspace")
+    if sys.platform == "linux" and work.is_dir() and os.access(work, os.W_OK) and work not in HERE.parents:
+        return work / "xora"
+    return HERE / "big"
+
+
+BIG = _big()
+MODELS = BIG / "models"
+COMFY = BIG / "comfyui"
+TRAINER = BIG / "ai-toolkit"
+WORLD = BIG / "hy-world"
+ENVS = BIG / "envs"
+STATE = HERE / "state"
+KEY = HERE / "key.pub"
+
+PORT = int(os.environ.get("XORA_PORT", "8443"))
+HOST = os.environ.get("XORA_HOST", "0.0.0.0")
+COMFY_PORT = int(os.environ.get("XORA_COMFY_PORT", "8188"))
+# "best" adds the slow finishing steps: light matching, face repair on stills, detail and smoothing.
+BEST = os.environ.get("XORA_QUALITY", "best") != "fast"
+# Trained files that may stay in memory between jobs, in GB.
+KEEP_GB = float(os.environ.get("XORA_KEEP_GB", "4"))
+# A job nobody asked about for this long is wiped.
+WIPE_AFTER_S = 3600
+
+# Everything that belongs to a job lives here. It is memory, not a disk.
+RAM = Path(os.environ.get("XORA_RAM", "/dev/shm/xora"))
+
+
+def python(env: str) -> Path:
+    """The Python of one of the separate environments that install.sh makes."""
+    folder = ENVS / env
+    return folder / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+
+
+def ram_free() -> int:
+    """Bytes free in the memory folder."""
+    RAM.mkdir(parents=True, exist_ok=True)
+    return shutil.disk_usage(RAM).free
+
+
+def in_memory(path: Path) -> bool:
+    """True when this folder is really memory (tmpfs) and not a disk."""
+    try:
+        mounts = Path("/proc/mounts").read_text().splitlines()
+    except OSError:
+        return False
+    path, best, kind = path.resolve(), "", ""
+    for line in mounts:
+        _, where, fs, *_ = line.split(" ")
+        if (path == Path(where) or Path(where) in path.parents) and len(where) >= len(best):
+            best, kind = where, fs
+    return kind in ("tmpfs", "ramfs")

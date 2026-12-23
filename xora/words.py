@@ -1,0 +1,105 @@
+"""The words the picture and video models receive."""
+
+# Styles where the result should pass for a photograph. Only these get realism add-ons and face repair.
+REAL = ("Very realistic", "Realistic", "Natural", "Cinematic")
+LOOKS = {
+    "Very realistic": "A real photograph taken with a full-frame camera and an 85 mm lens: true skin texture with visible "
+    "pores and fine hair, natural colour, no retouching.",
+    "Realistic": "A realistic photograph with natural skin texture, true colours and believable light.",
+    "Natural": "A natural, unposed photograph in soft daylight, plain colours, no retouching.",
+    "Cinematic": "A still from a feature film: motivated soft light, gentle contrast, shallow depth of field, fine grain, "
+    "real skin texture.",
+    "Animated": "A frame of a high-quality animated feature film with clean shapes and expressive features.",
+    "Anime": "A frame of an anime film with clean line art and painted shading.",
+    "Stylised 3D": "A frame of a stylised 3D animated film with soft materials and rounded shapes.",
+    "Graphic novel": "A graphic novel panel with inked lines and flat, considered colours.",
+}
+CARD = "Plain light grey studio background, soft even light, one person only, no text."
+
+FACE = "Head and shoulders, the whole head in the picture"
+BODY = "The whole body from head to feet, standing upright, arms relaxed, feet in the picture"
+VIEWS = {
+    "f1": f"{FACE}, facing the camera straight on, neutral expression",
+    "f2": f"{FACE}, head and shoulders turned three-quarters towards the left edge of the picture, neutral expression",
+    "f8": f"{FACE}, head and shoulders turned three-quarters towards the right edge of the picture, neutral expression",
+    "f3": f"{FACE}, exact side profile, looking towards the left edge of the picture",
+    "f4": f"{FACE}, exact side profile, looking towards the right edge of the picture",
+    "f5": f"{FACE}, facing the camera with the chin raised, looking up",
+    "f6": f"{FACE}, facing the camera with the chin lowered, looking down",
+    "f7": f"{FACE}, seen from directly behind, only the back of the head and the hair",
+    "b1": f"{BODY}, facing the camera straight on",
+    "b2": f"{BODY}, turned three-quarters towards the left edge of the picture",
+    "b3": f"{BODY}, exact side view, facing the left edge of the picture",
+    "b4": f"{BODY}, seen from directly behind",
+    "b5": f"{BODY}, exact side view, facing the right edge of the picture",
+    "x1": f"{FACE}, facing the camera, calm and neutral expression",
+    "x2": f"{FACE}, facing the camera with a warm, natural smile",
+    "x3": f"{FACE}, facing the camera with a serious, determined expression",
+    "x4": f"{FACE}, facing the camera with a worried, tense expression",
+    "d1": "Extreme close-up of one eye with the eyebrow, sharp iris and lashes",
+    "d2": "Close-up of the hair and hairline from the front",
+    "d3": "Extreme close-up of the lips and chin",
+    "d4": "Extreme close-up of the skin of the cheek and nose",
+}
+# Pictures in which the face can be compared with the front face.
+FACES = ("f1", "f2", "f8", "f5", "f6", "x1", "x2", "x3", "x4")
+SIDES = ("f3", "f4")
+
+AZIMUTH = (
+    "front view", "front-right quarter view", "right side view", "back-right quarter view",
+    "back view", "back-left quarter view", "left side view", "front-left quarter view",
+)  # fmt: skip
+HEIGHT = ("low-angle shot", "eye-level shot", "elevated shot", "high-angle shot")
+DISTANCE = ("close-up", "medium shot", "wide shot")
+TIMES = {
+    "Dawn": "early dawn: low, soft pink and pale blue light, long faint shadows, a little mist",
+    "Dusk": "dusk: the last warm orange light low on the horizon, deep blue sky above, lamps just switched on",
+    "Night": "night: dark sky, moonlight and the practical lamps of the place, deep shadows, still readable",
+    "Fog": "thick fog: flat pale light, low contrast, things fade with distance",
+}
+# Which piece goes on first, and how it is worn.
+WEAR = {
+    "Inner": (0, "under everything else"),
+    "Bottom": (1, "from the waist down"),
+    "One-piece": (1, "over the whole body, instead of the top and bottom worn now"),
+    "Top": (2, "over the upper body, instead of the top worn now"),
+    "Outer": (3, "open over the clothes worn now"),
+    "Footwear": (4, "on the feet, instead of the shoes worn now"),
+    "Accessories": (5, "in the usual place, together with everything worn now"),
+}
+
+
+def style(name: str) -> str:
+    return LOOKS.get(name, LOOKS["Cinematic"])
+
+
+def style_in(prompt: str) -> str:
+    """The style named in a prompt that Xora wrote ("Cinematic look.")."""
+    return next((s for s in sorted(LOOKS, key=len, reverse=True) if f"{s} look" in prompt), "Cinematic")
+
+
+def person(p: dict) -> str:
+    said = [p.get("about", "").strip(), p.get("note", "").strip()]
+    return " ".join(f"{s.rstrip('.')}." for s in said if s)
+
+
+def view(prompt: str) -> str:
+    """d2h1r0 → the words the angles add-on was trained with."""
+    return f"<sks> {AZIMUTH[int(prompt[1])]} {HEIGHT[int(prompt[3])]} {DISTANCE[int(prompt[5])]}"
+
+
+def legend(refs: list[dict], loras: list[dict]) -> str:
+    """Says what every reference picture shows, in the order they are given to the model."""
+    says = {
+        "place": "shows the location, {}. Keep its buildings, objects, colours and light",
+        "body": "shows the body, height and clothes of {}",
+        "face": "shows the face of {}. Keep this exact face",
+        "item": "shows {}",
+        "picture": "is a reference picture, {}",
+    }
+    out = [f"Image {i + 1} {says[r['what']].format(r['name'] or 'as given')}." for i, r in enumerate(refs)]
+    handles = {r["role"].rsplit("-", 1)[0]: r["name"] for r in refs if r["what"] in ("face", "body")}
+    for x in loras:
+        handle = x["name"].removeprefix("xora_")
+        out.append(f"{handles.get(handle, 'The place' if x['weight'] < 1 else handle)} is {x['name']}.")
+    return " ".join(out)

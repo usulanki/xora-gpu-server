@@ -1,0 +1,461 @@
+"""Small jobs on pictures, sound and video that need no AI. Files are only ever written to memory."""
+
+import asyncio
+import io
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageOps
+
+from .comfy import Failed
+from .settings import RAM
+
+FFMPEG = os.environ.get("XORA_FFMPEG") or shutil.which("ffmpeg") or "ffmpeg"
+Image.MAX_IMAGE_PIXELS = 120_000_000
+GREY = (214, 214, 212)  # The plain studio background of every card.
+
+
+# ---------- Pictures ----------
+def opened(data: bytes) -> Image.Image:
+    try:
+        im = Image.open(io.BytesIO(data))
+        im.load()
+    except Exception:
+        raise Failed("One of the pictures cannot be read. Use JPG, PNG or WEBP.") from None
+    return ImageOps.exif_transpose(im)
+
+
+def rgb(data: bytes) -> Image.Image:
+    im = opened(data)
+    if im.mode in ("RGBA", "LA", "P"):
+        im = im.convert("RGBA")
+        im = Image.alpha_composite(Image.new("RGBA", im.size, (*GREY, 255)), im)
+    return im.convert("RGB")
+
+
+def png(im: Image.Image) -> bytes:
+    out = io.BytesIO()
+    im.save(out, "PNG", compress_level=1)
+    return out.getvalue()
+
+
+def webp(im: Image.Image, quality: int = 93) -> bytes:
+    out = io.BytesIO()
+    im.save(out, "WEBP", quality=quality, method=4)
+    return out.getvalue()
+
+
+def fit(im: Image.Image, w: int, h: int, top: bool = False) -> Image.Image:
+    """Fills the frame. With `top` the cut is taken from the bottom, so heads stay in."""
+    return ImageOps.fit(im, (w, h), Image.Resampling.LANCZOS, centering=(0.5, 0.0 if top else 0.5))
+
+
+def inside(im: Image.Image, w: int, h: int, colour: tuple = GREY) -> Image.Image:
+    """Shows the whole picture inside the frame, on a plain background."""
+    small = ImageOps.contain(im, (w, h), Image.Resampling.LANCZOS)
+    base = Image.new("RGB", (w, h), colour)
+    base.paste(small, ((w - small.width) // 2, (h - small.height) // 2))
+    return base
+
+
+def side_by_side(images: list[Image.Image], height: int = 1024) -> Image.Image:
+    """One sheet from several pictures: the face and body card that H3 reads as one person."""
+    row = [im.resize((max(1, round(im.width * height / im.height)), height), Image.Resampling.LANCZOS) for im in images]
+    sheet = Image.new("RGB", (sum(im.width for im in row) + 16 * (len(row) - 1), height), (255, 255, 255))
+    x = 0
+    for im in row:
+        sheet.paste(im, (x, 0))
+        x += im.width + 16
+    return sheet
+
+
+def snap(w: float, h: float, step: int = 16, pixels: int | None = None) -> tuple[int, int]:
+    """A size the models accept, close to this shape and, if given, this many pixels."""
+    k = (pixels / (w * h)) ** 0.5 if pixels else 1
+    return max(step, round(w * k / step) * step), max(step, round(h * k / step) * step)
+
+
+def with_mask(im: Image.Image, mask: Image.Image, margin: float = 0.06) -> Image.Image:
+    """The item alone, on a transparent background, cropped to itself."""
+    mask = mask.convert("L").resize(im.size, Image.Resampling.LANCZOS)
+    box = mask.point(lambda v: 255 if v > 24 else 0).getbbox()
+    if not box:
+        raise Failed("Nothing could be cut out of this picture. Use one where the item stands out.")
+    cut = im.convert("RGBA")
+    cut.putalpha(mask)
+    cut = cut.crop(box)
+    pad = round(max(cut.size) * margin)
+    out = Image.new("RGBA", (cut.width + 2 * pad, cut.height + 2 * pad), (0, 0, 0, 0))
+    out.paste(cut, (pad, pad))
+    out.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
+    return out
+
+
+def on_studio(im: Image.Image, mask: Image.Image, w: int, h: int, body: bool) -> Image.Image:
+    """Your own photo as a card: the person untouched, on the plain background, framed like the other cards."""
+    mask = mask.convert("L").resize(im.size, Image.Resampling.LANCZOS)
+    x0, y0, x1, y1 = mask.point(lambda v: 255 if v > 40 else 0).getbbox() or (0, 0, *im.size)
+    if body:
+        # Head to feet, with a little air.
+        k = min(w * 0.92 / (x1 - x0), h * 0.94 / (y1 - y0))
+        left, top = (x0 + x1) / 2 - w / k / 2, (y0 + y1) / 2 - h / k / 2
+    else:
+        # Head and shoulders. The bottom of the photo stays the bottom of the card, so nobody floats.
+        k = max(w / (x1 - x0) * 0.98, h * 0.93 / (y1 - y0))
+        left, top = (x0 + x1) / 2 - w / k / 2, y0 - 0.07 * h / k
+        top = min(top, im.height - h / k) if h / k <= im.height else top
+    base = Image.new("RGB", im.size, GREY)
+    base.paste(im, (0, 0), mask)
+    room = Image.new("RGB", (max(1, round(w / k)), max(1, round(h / k))), GREY)
+    room.paste(base, (round(-left), round(-top)))
+    return room.resize((w, h), Image.Resampling.LANCZOS)
+
+
+# ---------- Sound and video ----------
+class Room:
+    """A folder in memory that is gone when the work is done."""
+
+    def __enter__(self) -> Path:
+        self.path = RAM / "work" / uuid.uuid4().hex
+        self.path.mkdir(parents=True)
+        return self.path
+
+    def __exit__(self, *_: object) -> None:
+        shutil.rmtree(self.path, ignore_errors=True)
+
+
+LONGEST_STEP = 1800  # Seconds. A step that hangs must not block every job behind it.
+
+
+async def ffmpeg(*args: str, cwd: Path) -> None:
+    p = await asyncio.create_subprocess_exec(
+        FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", *args,
+        cwd=cwd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+    )  # fmt: skip
+    try:
+        _, err = await asyncio.wait_for(p.communicate(), LONGEST_STEP)
+    except (asyncio.CancelledError, TimeoutError) as e:
+        p.kill()
+        if isinstance(e, TimeoutError):
+            raise Failed("A video step took far too long, so it was stopped. Try again.") from None
+        raise
+    if p.returncode:
+        raise Failed("A video step failed: " + err.decode(errors="replace").strip()[-300:])
+
+
+async def heard(name: str, look_for: str, cwd: Path) -> str:
+    """Runs a sound filter that only reports something, and returns what it said."""
+    p = await asyncio.create_subprocess_exec(
+        FFMPEG, "-hide_banner", "-nostats", "-nostdin", "-i", name, "-af", look_for, "-f", "null", "-",
+        cwd=cwd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+    )  # fmt: skip
+    _, said = await p.communicate()
+    return said.decode(errors="replace")
+
+
+RATES = {23.98: 24000 / 1001, 29.97: 30000 / 1001, 59.94: 60000 / 1001}
+
+
+async def probe(path: Path) -> dict:
+    """Width, height, frames per second, seconds, and whether there is sound. FFmpeg says it when it opens a file."""
+    p = await asyncio.create_subprocess_exec(
+        FFMPEG, "-hide_banner", "-nostdin", "-i", str(path),
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+    )  # fmt: skip
+    said = (await p.communicate())[1].decode(errors="replace")
+    pictures = re.search(r"Stream #.*?Video:.*?\b(\d{2,5})x(\d{2,5})\b(.*)", said)
+    sound = re.search(r"Stream #.*?Audio:", said)
+    if not pictures and not sound:
+        raise Failed("A sound or video file cannot be read.")
+    rate = re.search(r"([\d.]+) fps", pictures[3]) if pictures else None
+    long = re.search(r"Duration: (\d+):(\d+):([\d.]+)", said)
+    fps = float(rate[1]) if rate else 0.0
+    return {
+        "w": int(pictures[1]) if pictures else 0,
+        "h": int(pictures[2]) if pictures else 0,
+        "fps": RATES.get(fps, fps),
+        "sec": int(long[1]) * 3600 + int(long[2]) * 60 + float(long[3]) if long else 0.0,
+        "sound": bool(sound),
+    }
+
+
+def is_video(data: bytes) -> bool:
+    if data[4:8] == b"ftyp":
+        return data[8:12] not in (b"avif", b"avis", b"heic", b"heix", b"mif1")
+    return data[:4] == b"\x1a\x45\xdf\xa3"
+
+
+SOUND = ("-c:a", "aac", "-b:a", "256k", "-ac", "2", "-ar", "48000")
+FINE = (
+    "-c:v", "libx264", "-preset", "slow", "-crf", "15", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+)  # fmt: skip
+PRORES = ("-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le")
+QUIET = ("-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo")
+
+
+async def finish(video: bytes, sec: float, sound_from: bytes | None = None, silent: bool = False) -> bytes:
+    """The take as Xora wants it: H.264, 24 frames a second, exact length, always with a sound track."""
+    with Room() as r:
+        (r / "v").write_bytes(video)
+        (r / "s").write_bytes(sound_from or video)
+        sound = "2:a" if silent or not (await probe(r / "s"))["sound"] else "1:a"
+        fade = max(0.0, sec - 0.12)
+        await ffmpeg(
+            "-i", "v", "-i", "s", *QUIET, "-filter_complex",
+            f"[0:v]fps=24,tpad=stop_mode=clone:stop_duration=1,trim=duration={sec:.3f},setpts=PTS-STARTPTS[v];"
+            f"[{sound}]aresample=48000,apad=whole_dur={sec:.3f},atrim=duration={sec:.3f},afade=t=out:st={fade:.3f}:d=0.12[a]",
+            "-map", "[v]", "-map", "[a]", "-t", f"{sec:.3f}", *FINE, *SOUND, "out.mp4", cwd=r,
+        )  # fmt: skip
+        return (r / "out.mp4").read_bytes()
+
+
+async def join(parts: list[bytes]) -> bytes:
+    """Puts passes behind each other. The first frame of a pass repeats the last one of the pass before."""
+    if len(parts) == 1:
+        return parts[0]
+    n = len(parts)
+    with Room() as r:
+        names: list[str] = []
+        for i, p in enumerate(parts):
+            (r / f"p{i}").write_bytes(p)
+            names += ["-i", f"p{i}"]
+        chain = "".join(f"[{i}:v]{'trim=start_frame=1,' if i else ''}setpts=PTS-STARTPTS[v{i}];" for i in range(n))
+        chain += "".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[v]"
+        await ffmpeg(*names, "-filter_complex", chain, "-map", "[v]", *PRORES, "out.mov", cwd=r)
+        return (r / "out.mov").read_bytes()
+
+
+async def at_size(video: bytes, w: int, h: int, fps: float) -> bytes:
+    """The same video in another size and speed, filling the frame."""
+    with Room() as r:
+        (r / "v").write_bytes(video)
+        shape = f"fps={fps},scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h}"
+        await ffmpeg("-i", "v", "-an", "-vf", shape, *PRORES, "o.mov", cwd=r)
+        return (r / "o.mov").read_bytes()
+
+
+async def split(video: bytes, frames: int, overlap: int) -> list[bytes]:
+    """Cuts a long video into pieces that share a few frames."""
+    with Room() as r:
+        (r / "v").write_bytes(video)
+        info = await probe(r / "v")
+        total = max(1, round(info["sec"] * info["fps"]))
+        out, start = [], 0
+        while True:
+            cut = f"trim=start_frame={start}:end_frame={start + frames},setpts=PTS-STARTPTS"
+            await ffmpeg("-i", "v", "-an", "-vf", cut, *PRORES, "p.mov", cwd=r)
+            out.append((r / "p.mov").read_bytes())
+            if start + frames >= total:
+                return out
+            start += frames - overlap
+
+
+async def blend(parts: list[bytes], fps: float, overlap: int) -> bytes:
+    """Puts the pieces of `split` together again, with a soft change over the shared frames."""
+    if len(parts) == 1:
+        return parts[0]
+    with Room() as r:
+        names: list[str] = []
+        at, chain, last, soft = 0.0, "", "0:v", overlap / fps
+        for i, p in enumerate(parts):
+            (r / f"p{i}").write_bytes(p)
+            names += ["-i", f"p{i}"]
+        for i in range(1, len(parts)):
+            # Counted in frames, so that no part drifts.
+            at += round((await probe(r / f"p{i - 1}"))["sec"] * fps) / fps - soft
+            chain += f"[{last}][{i}:v]xfade=transition=fade:duration={soft:.4f}:offset={at:.4f}[x{i}];"
+            last = f"x{i}"
+        await ffmpeg(
+            *names, "-filter_complex", chain.rstrip(";"), "-map", f"[{last}]", *PRORES, "out.mov", cwd=r
+        )
+        return (r / "out.mov").read_bytes()
+
+
+async def frames_of(video: bytes, count: int) -> list[bytes]:
+    """A few frames, spread evenly over the video."""
+    with Room() as r:
+        (r / "v").write_bytes(video)
+        sec = (await probe(r / "v"))["sec"]
+        out = []
+        for i in range(count):
+            await ffmpeg("-ss", f"{sec * (i + 0.5) / count:.3f}", "-i", "v", "-frames:v", "1", "f.png", cwd=r)
+            if (r / "f.png").exists():
+                out.append((r / "f.png").read_bytes())
+                (r / "f.png").unlink()
+        return out
+
+
+async def wav(data: bytes, rate: int = 24000, longest: float | None = None) -> bytes:
+    with Room() as r:
+        (r / "a").write_bytes(data)
+        cut = ["-t", str(longest)] if longest else []
+        await ffmpeg("-i", "a", *cut, "-vn", "-ac", "1", "-ar", str(rate), "-c:a", "pcm_s16le", "o.wav", cwd=r)
+        return (r / "o.wav").read_bytes()
+
+
+async def shorter(sound: bytes, words: str, longest: float) -> tuple[bytes, str]:
+    """Voice models take short samples. A long one is cut in a pause, and its words are cut at the matching place."""
+    with Room() as r:
+        (r / "a").write_bytes(sound)
+        sec = (await probe(r / "a"))["sec"]
+        if sec <= longest:
+            return sound, words
+        said = await heard("a", "silencedetect=noise=-32dB:d=0.25", r)
+        starts = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", said)]
+        ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", said)]
+        quiet = [(a, b) for a, b in zip(starts, [*ends, sec], strict=False) if b > a]
+        inside = [(a, b) for a, b in quiet if a >= 3 and (a + b) / 2 <= longest]
+        at = sum(inside[-1]) / 2 if inside else longest
+
+        def speaking(until: float) -> float:
+            return until - sum(max(0.0, min(b, until) - a) for a, b in quiet if a < until)
+
+        share = speaking(at) / max(0.01, speaking(sec))
+        return await wav(sound, 24000, at), cut_words(words, share)
+
+
+def cut_words(words: str, share: float) -> str:
+    """The first part of a text: at the end of a sentence or phrase when one is near, otherwise between two words."""
+    near, reach = share * len(words), 0.15 * len(words)
+    phrases = [m.end() for m in re.finditer(r"[.!?,;:।॥…](?=\s|$)", words)]
+    spaces = [m.start() for m in re.finditer(r"\s", words)] + [len(words)]
+    good = [i for i in phrases if abs(i - near) <= reach] or spaces
+    return words[: min(good, key=lambda i: abs(i - near))].strip()
+
+
+LEAD = 0.3  # Seconds before the first word.
+
+
+async def tracks(lines: list[tuple[int, bytes]], sec: float, speakers: int) -> tuple[list[bytes], bytes]:
+    """One sound track per speaker, as long as the video, silent while the others speak. And all of them together."""
+    with Room() as r:
+        names: list[str] = []
+        at, chain = LEAD, ""
+        mine: dict[int, list[int]] = {i: [] for i in range(speakers)}
+        for i, (who, data) in enumerate(lines):
+            (r / f"l{i}").write_bytes(data)
+            names += ["-i", f"l{i}"]
+            chain += (
+                f"[{i}:a]aresample=48000,aformat=channel_layouts=mono,adelay={round(at * 1000)}:all=1,"
+                f"asplit[a{i}][b{i}];"
+            )
+            mine[who].append(i)
+            at += (await probe(r / f"l{i}"))["sec"]
+        n, end = len(lines), f"apad=whole_dur={sec:.3f},atrim=duration={sec:.3f}"
+        chain += "".join(f"[b{i}]" for i in range(n)) + f"amix=inputs={n}:normalize=0,{end}[all]"
+        maps = ["-map", "[all]", "all.wav"]
+        for who, own in mine.items():
+            chain += ";" + "".join(f"[a{i}]" for i in own)
+            chain += f"amix=inputs={len(own)}:normalize=0,{end},aresample=16000[s{who}]"
+            maps += ["-map", f"[s{who}]", f"s{who}.wav"]
+        await ffmpeg(*names, "-filter_complex", chain, *maps, cwd=r)
+        return [(r / f"s{i}.wav").read_bytes() for i in range(speakers)], (r / "all.wav").read_bytes()
+
+
+async def speak_over(video: bytes, take: bytes, voice: bytes, sec: float) -> bytes:
+    """The new pictures with the spoken lines over the sound the take already had."""
+    with Room() as r:
+        (r / "v").write_bytes(video)
+        (r / "t").write_bytes(take)
+        (r / "s").write_bytes(voice)
+        under = "1:a" if (await probe(r / "t"))["sound"] else "3:a"
+        await ffmpeg(
+            "-i", "v", "-i", "t", "-i", "s", *QUIET, "-filter_complex",
+            "[2:a]aresample=48000,aformat=channel_layouts=stereo,asplit[s][k];"
+            f"[{under}]aresample=48000,aformat=channel_layouts=stereo,apad=whole_dur={sec:.3f}[u];"
+            "[u][k]sidechaincompress=threshold=0.03:ratio=6:attack=40:release=300[low];"
+            f"[low][s]amix=inputs=2:normalize=0,atrim=duration={sec:.3f}[a];"
+            f"[0:v]fps=24,tpad=stop_mode=clone:stop_duration=1,trim=duration={sec:.3f},setpts=PTS-STARTPTS[v]",
+            "-map", "[v]", "-map", "[a]", "-t", f"{sec:.3f}", *FINE, *SOUND, "out.mp4", cwd=r,
+        )  # fmt: skip
+        return (r / "out.mp4").read_bytes()
+
+
+def frames(path: Path, w: int, h: int) -> Iterator[np.ndarray]:
+    """Reads a video frame by frame, as arrays."""
+    p = subprocess.Popen(
+        [FFMPEG, "-loglevel", "error", "-nostdin", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        stdout=subprocess.PIPE,
+    )
+    assert p.stdout
+    try:
+        size = w * h * 3
+        while len(raw := p.stdout.read(size)) == size:
+            yield np.frombuffer(raw, np.uint8).reshape(h, w, 3).copy()
+    finally:
+        p.kill()
+        p.wait()
+
+
+def writer(path: Path, w: int, h: int, fps: float) -> subprocess.Popen:
+    """Takes frames on its input and writes a video."""
+    return subprocess.Popen(
+        [
+            FFMPEG, "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
+            "-r", f"{fps:.6f}", "-i", "-", *PRORES, str(path),
+        ],
+        stdin=subprocess.PIPE,
+    )  # fmt: skip
+
+
+# ---------- 3D ----------
+def stand(glb: bytes, cm: float) -> bytes:
+    """Gives a figure its real height in metres and puts its feet on the floor, without touching the mesh."""
+    if glb[:4] != b"glTF":
+        raise Failed("The 3D model did not come out as a figure.")
+    length = struct.unpack_from("<I", glb, 12)[0]
+    j = json.loads(glb[20 : 20 + length])
+    rest = glb[20 + length :]
+    low, high = np.full(3, np.inf), np.full(3, -np.inf)
+
+    def own(n: dict) -> np.ndarray:
+        if "matrix" in n:
+            return np.array(n["matrix"], float).reshape(4, 4).T
+        x, y, z, w = n.get("rotation", [0, 0, 0, 1])
+        turn = np.array([
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ])  # fmt: skip
+        m = np.eye(4)
+        m[:3, :3] = turn * np.array(n.get("scale", [1, 1, 1]), float)
+        m[:3, 3] = n.get("translation", [0, 0, 0])
+        return m
+
+    def walk(i: int, above: np.ndarray) -> None:
+        n = j["nodes"][i]
+        here = above @ own(n)
+        for prim in j["meshes"][n["mesh"]]["primitives"] if "mesh" in n else []:
+            a = j["accessors"][prim["attributes"]["POSITION"]]
+            for corner in range(8):
+                p = [a["max" if corner >> k & 1 else "min"][k] for k in range(3)]
+                q = (here @ np.array([*p, 1.0]))[:3]
+                low[:], high[:] = np.minimum(low, q), np.maximum(high, q)
+        for child in n.get("children", []):
+            walk(child, here)
+
+    scene = j["scenes"][j.get("scene", 0)]
+    for i in scene["nodes"]:
+        walk(i, np.eye(4))
+    tall = float(high[1] - low[1])
+    if not np.isfinite(tall) or tall <= 0:
+        raise Failed("The 3D model came out empty.")
+    k = cm / 100 / tall
+    where = [-k * (low[0] + high[0]) / 2, -k * low[1], -k * (low[2] + high[2]) / 2]
+    j["nodes"].append(
+        {"name": "figure", "children": scene["nodes"], "scale": [k] * 3, "translation": [float(x) for x in where]}
+    )
+    scene["nodes"] = [len(j["nodes"]) - 1]
+    text = json.dumps(j, separators=(",", ":")).encode()
+    text += b" " * (-len(text) % 4)
+    body = struct.pack("<I4s", len(text), b"JSON") + text + rest
+    return struct.pack("<4sII", b"glTF", 2, 12 + len(body)) + body
