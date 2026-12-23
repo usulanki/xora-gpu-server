@@ -459,3 +459,67 @@ def stand(glb: bytes, cm: float) -> bytes:
     text += b" " * (-len(text) % 4)
     body = struct.pack("<I4s", len(text), b"JSON") + text + rest
     return struct.pack("<4sII", b"glTF", 2, 12 + len(body)) + body
+
+
+# ---------- Extending a picture beyond its edges ----------
+def padded(src: Image.Image, w: int, h: int, box: tuple[int, int, int, int]) -> Image.Image:
+    """The picture in `box` (x, y, width, height) of a w×h canvas, on a blurred stretch of itself, so the model sees
+    the colours that belong around it."""
+    from PIL import ImageFilter
+
+    src = src.convert("RGB")
+    x, y, bw, bh = box
+    canvas = src.resize((w, h), Image.Resampling.BICUBIC).filter(ImageFilter.GaussianBlur(max(w, h) / 28))
+    canvas.paste(src.resize((bw, bh), Image.Resampling.LANCZOS), (x, y))
+    return canvas
+
+
+def growth(sw: int, sh: int, w: int, h: int, grow: float, toward: str) -> tuple[float, float, float, float]:
+    """Where the picture ends up in the final w×h frame, and how much the scene grows across and down.
+    `toward` "all" grows every side, "wide" only left and right, "tall" only up and down, as far as the frame's
+    shape allows: a frame of another shape grows the other way too, so it is filled. Returns width, height, gx, gy."""
+    a = sw / sh
+    room_w = w / grow if toward != "tall" else w
+    room_h = h / grow if toward != "wide" else h
+    bw = min(room_w, room_h * a)
+    bh = bw / a
+    return bw, bh, w / bw, h / bh
+
+
+def steps_of(gx: float, gy: float) -> int:
+    """Steps of at most 2x, so far-out views stay sharp: each step keeps the last one in its middle."""
+    import math
+
+    return max(1, math.ceil(math.log(max(gx, gy), 2) - 1e-9))
+
+
+def window(bw: float, bh: float, gx: float, gy: float, k: int, steps: int) -> tuple[float, float]:
+    """The part of the final frame that step k shows, growing from the picture to the whole frame."""
+    return bw * gx ** (k / steps), bh * gy ** (k / steps)
+
+
+def keep_middle(made: Image.Image, src: Image.Image, box: tuple[int, int, int, int]) -> tuple[Image.Image, float]:
+    """Puts the original pixels back in the middle, with a soft edge, so the main frame stays exactly as it was.
+    Only when the model kept the picture where it was: otherwise a seam would show, and its own picture is kept.
+    Returns the picture and how alike the middle was, from -1 to 1."""
+    x, y, w, h = box
+    made = made.convert("RGB")
+    if x + w > made.width or y + h > made.height:
+        return made, 0.0
+    orig = src.convert("RGB").resize((w, h), Image.Resampling.LANCZOS)
+
+    def small(im: Image.Image) -> np.ndarray:
+        a = np.asarray(im.convert("L").resize((64, 64), Image.Resampling.BILINEAR), dtype=np.float32)
+        return a - a.mean()
+
+    a, b = small(made.crop((x, y, x + w, y + h))), small(orig)
+    alike = float((a * b).sum() / (np.sqrt((a * a).sum() * (b * b).sum()) + 1e-6))
+    if alike < 0.8:
+        return made, alike
+    edge = max(6, round(min(w, h) * 0.05))
+    ramp = lambda n: np.clip(np.minimum(np.arange(n) + 1, n - np.arange(n)) / edge, 0, 1)
+    mask = np.outer(ramp(h), ramp(w))[..., None]
+    out = np.asarray(made, dtype=np.float32).copy()
+    part = out[y : y + h, x : x + w]
+    out[y : y + h, x : x + w] = part * (1 - mask) + np.asarray(orig, dtype=np.float32) * mask
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8)), alike

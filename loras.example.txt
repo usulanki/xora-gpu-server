@@ -1,0 +1,19 @@
+# Community LoRAs for Qwen-Image-Edit. Copy this file to loras.txt and add one source a line.
+# start.sh brings what is missing each time it starts. loras.txt is yours: git pull never touches it.
+#
+#   SOURCE                                        [as NAME]      [at WEIGHT]
+#
+# Sources:
+#   https://huggingface.co/OWNER/REPO/blob/main/file.safetensors
+#   hf:OWNER/REPO/path/file.safetensors
+#   https://civitai.com/models/123                  the newest version
+#   https://civitai.com/models/123?modelVersionId=456
+#   civitai:456                                     one version
+#   https://example.com/file.safetensors
+#
+# Only .safetensors files made for Qwen-Image are taken. Civitai often needs a key:
+#   export CIVITAI_TOKEN=...   before ./start.sh
+#
+# Examples (remove the # in front to use one):
+# hf:OWNER/REPO/my-style.safetensors as my-style at 0.8
+# civitai:456 as film-look at 0.7

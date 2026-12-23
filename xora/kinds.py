@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 
 from . import catalog as c
-from . import flows, helpers, pics, train, words
+from . import community, flows, helpers, pics, train, words
 from .comfy import Comfy, Failed, Flow, put
 from .faces import EYES, SAME, array
 from .settings import BEST
@@ -39,6 +39,7 @@ class Work:
     low: float = 0
     high: float = 100
     laid: int = 0
+    picked: tuple[list[tuple[str, float]], str] | None = None  # The community LoRAs asked for, and their words.
 
     # ---------- Files ----------
     def pic(self, role: str) -> Image.Image:
@@ -77,7 +78,16 @@ class Work:
         return pics.rgb((await self.run(flow))["out"][0])
 
     async def qwen(self, prompt: str, refs: list[Image.Image], size: tuple[int, int], seed: int, **more) -> Image.Image:
-        return await self.draw(flows.qwen(prompt, [self.lay(r) for r in refs], *size, seed, **more))
+        """Every Qwen picture of a job takes the community LoRAs it asked for, and their trigger words in front."""
+        if self.picked is None:
+            try:
+                self.picked = community.chosen(self.params.get("community") or [], self.files, put)
+            except community.Refused as e:
+                raise Failed(str(e)) from None
+        loras, words = self.picked
+        if words:
+            prompt = f"{words}. {prompt}"
+        return await self.draw(flows.qwen(prompt, [self.lay(r) for r in refs], *size, seed, loras=loras, **more))
 
     async def cut(self, im: Image.Image) -> Image.Image:
         return pics.opened((await self.run(flows.cutout(self.lay(im))))["out"][0]).convert("L")
@@ -123,14 +133,15 @@ async def true_face(w: Work, im: Image.Image, known: np.ndarray, identity) -> tu
 
 
 async def draw_person(
-    w: Work, key: str, prompt: str, refs: list[Image.Image], known: np.ndarray, identity, seed: int, full: bool = False
+    w: Work, key: str, prompt: str, refs: list[Image.Image], known: np.ndarray, identity, seed: int, full: bool = False,
+    steps: int = 40,
 ) -> tuple[Image.Image, float]:
     """Draws one card picture. A face that does not look like the person is drawn again, up to three times."""
     best: tuple[Image.Image, float] | None = None
     checked = len(known) and (key in words.FACES or key in words.SIDES)
     goal = FACE_MARK + 0.08 if key in words.FACES else 0.45
     for n in range(3 if checked else 1):
-        im = await w.qwen(prompt, refs, sizes(key), seed + n * 977, full=full)
+        im = await w.qwen(prompt, refs, sizes(key), seed + n * 977, full=full, steps=steps)
         if not checked:
             return im, 1.0
         im, score = await true_face(w, im, known, identity if key in words.FACES else None)
@@ -494,24 +505,180 @@ async def still(w: Work) -> None:
 
 
 async def image(w: Work) -> None:
+    """Playground pictures. Quality: "medium" takes the fast 8-step add-on and no finishing, "average" 25 full steps
+    and no finishing, "high" 40 steps and the fine-detail pass for every style, "auto" 40 steps and what the server is
+    set to: detail for realistic styles."""
+    if w.params.get("card") == "face":
+        return await face_card(w)
     p, seed = w.params, seed_of(w)
     n, size, style = p["count"], (p["width"], p["height"]), words.style_in(p["prompt"])
+    quality = p.get("quality", "auto")
     pictures = [w.pic(r) for r in w.many("pic-")]
-    low = 70 if BEST and style in words.REAL else 98
-    for i in range(n):
+    finish = c.have("detail") and (quality == "high" or (quality == "auto" and BEST and style in words.REAL))
+    low = 70 if finish else 98
+    # Extend: the first picture, smaller on a bigger canvas. Qwen fills the border, the original middle is put back.
+    grow = float(p.get("extend") or 0)
+    # Far-out views (10x, 50x) are made in steps of at most 2x: each step keeps the last one in its middle.
+    # Each step shows more of the final frame, growing only the way it was asked (and the frame's shape needs).
+    if grow > 1 and pictures:
+        wish, toward, (W, H) = p.get("wish") or "", p.get("toward", "all"), size
+        bw, bh, gx, gy = pics.growth(*pictures[0].size, W, H, grow, toward)
+        steps = pics.steps_of(gx, gy)
+        for i in range(n):
+            last = pictures[0]
+            for k in range(1, steps + 1):
+                part = (i * steps + k - 1) / (n * steps)
+                w.part(low * part, low * (part + 1 / (n * steps)), f"Extending, step {k} of {steps}" if steps > 1 else "Extending the picture")
+                rw, rh = pics.window(bw, bh, gx, gy, k, steps)
+                pw, ph = pics.window(bw, bh, gx, gy, k - 1, steps)
+                work = size if k == steps else pics.snap(rw, rh, pixels=W * H)
+                sx, sy = work[0] / rw, work[1] / rh
+                bx, by = max(16, round(pw * sx)), max(16, round(ph * sy))
+                box = ((work[0] - bx) // 2, (work[1] - by) // 2, bx, by)
+                canvas = pics.padded(last, *work, box)
+                made = await w.qwen(f"{words.extend(wish)}\n{words.style(style)}", [canvas], work, seed + i + k, full=quality != "medium", steps=25 if quality == "average" else 40)
+                last, _ = pics.keep_middle(made.resize(work), last, box)
+            w.out[f"pic-{i}.webp"] = pics.webp(last)
+        pictures = []
+    for i in range(n if pictures or grow <= 1 else 0):
         w.part(low * i / n, low * (i + 1) / n, f"Making picture {i + 1} of {n}")
         prompt = f"{p['prompt']}\n{words.style(style)}"
         if w.model == "flux":
             im = await w.draw(flows.klein(prompt, [w.lay(x) for x in pictures], *size, seed + i))
         else:
-            im = await w.qwen(prompt, pictures[:3], size, seed + i, full=True)
+            im = await w.qwen(prompt, pictures[:3], size, seed + i, full=quality != "medium", steps=25 if quality == "average" else 40)
         w.out[f"pic-{i}.webp"] = pics.webp(im)
-    if low < 98 and c.have("detail"):
+    if finish:
         for i in range(n):
             w.part(low + 29 * i / n, low + 29 * (i + 1) / n, f"Adding detail, {i + 1} of {n}")
             im = pics.rgb(w.out[f"pic-{i}.webp"])
             big = pics.snap(im.width * 1.5, im.height * 1.5)
             w.give(f"pic-{i}", await w.draw(flows.detail_picture(w.lay(im), *big, seed + i)))
+
+
+# ---------- Face card (Playground) ----------
+# The views, in the order of the card, left to right and top to bottom. The last tile is the user's own photo.
+FACE_CARD = (
+    ("f1", "Front", "facing the camera straight on, neutral expression, eyes looking into the lens"),
+    ("f2", "3/4 left", "head turned three-quarters towards the left edge of the picture, neutral expression"),
+    ("f8", "3/4 right", "head turned three-quarters towards the right edge of the picture, neutral expression"),
+    ("f3", "Left side", "exact side profile, looking towards the left edge of the picture"),
+    ("f4", "Right side", "exact side profile, looking towards the right edge of the picture"),
+    ("f5", "Slightly up", "facing the camera, chin raised slightly, about 15 degrees, eyes looking a little upwards"),
+    ("f6", "Slightly down", "facing the camera, chin lowered slightly, about 15 degrees, eyes looking a little downwards"),
+)
+CELL, SHEET = (960, 1080), (3840, 2160)
+
+
+def trim_faces(photos: list[Image.Image]) -> list[tuple[Image.Image, np.ndarray | None]]:
+    """The largest face of each photo with its hair, framed like a card picture, largest first. Only faces: no
+    background beyond the head, no other people. Each comes with what the face looks like, to compare."""
+    found = []
+    for im in photos:
+        im = pics.rgb(im) if not isinstance(im, Image.Image) else im.convert("RGB")
+        faces = EYES.find(array(im))
+        if not faces or faces[0].width < 44:
+            continue
+        x0, y0, x1, y1 = faces[0].box
+        side = max(x1 - x0, y1 - y0)
+        cw, ch = side * 2.0, side * 2.4
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2 - side * 0.08
+        cw, ch = min(cw, im.width), min(ch, im.height)
+        left = min(max(0, cx - cw / 2), im.width - cw)
+        top = min(max(0, cy - ch / 2), im.height - ch)
+        crop = im.crop((round(left), round(top), round(left + cw), round(top + ch)))
+        learnt = EYES.learn([array(crop)])
+        found.append((faces[0].width, crop, learnt[0] if len(learnt) else None))
+    found.sort(key=lambda x: -x[0])
+    return [(crop, face) for _, crop, face in found]
+
+
+def face_sheet(views: list[tuple[str, Image.Image]]) -> Image.Image:
+    """One fixed card, 3840 × 2160: four tiles across, two down, each 960 × 1080 with its name."""
+    from PIL import ImageDraw, ImageFont, ImageOps
+
+    try:
+        font = ImageFont.load_default(size=34)
+    except TypeError:  # an older Pillow
+        font = ImageFont.load_default()
+    sheet = Image.new("RGB", SHEET, (218, 218, 220))
+    for i, (name, im) in enumerate(views[:8]):
+        tile = ImageOps.fit(im.convert("RGB"), CELL, Image.Resampling.LANCZOS, centering=(0.5, 0.4))
+        d = ImageDraw.Draw(tile)
+        box = d.textbbox((0, 0), name, font=font)
+        tw, th = box[2] - box[0], box[3] - box[1]
+        x, y = (CELL[0] - tw) // 2, CELL[1] - th - 44
+        d.rounded_rectangle((x - 20, y - 12, x + tw + 20, y + th + 16), radius=14, fill=(255, 255, 255))
+        d.text((x, y - box[1]), name, fill=(40, 40, 46), font=font)
+        sheet.paste(tile, ((i % 4) * CELL[0], (i // 4) * CELL[1]))
+    lines = ImageDraw.Draw(sheet)
+    for k in (1, 2, 3):
+        lines.line((k * CELL[0], 0, k * CELL[0], SHEET[1]), fill=(190, 190, 194), width=4)
+    lines.line((0, CELL[1], SHEET[0], CELL[1]), fill=(190, 190, 194), width=4)
+    return sheet
+
+
+async def face_card(w: Work) -> None:
+    """A consistent face card from the user's photos: seven views of the same face, each checked against the photos
+    and drawn again when it drifts. Out: pic-0 the card, pic-1 to pic-7 each view on its own."""
+    p, seed = w.params, seed_of(w)
+    quality, style = p.get("quality", "high"), words.style_in(p["prompt"])
+    full, steps = quality != "medium", 25 if quality == "average" else 40
+    keep = (p.get("wish") or "").strip()
+    keep = f" Keep exactly: {keep.rstrip('.')}." if keep else ""
+    tail = f"{words.style(style)} {words.CARD}"
+    photos = [w.pic(r) for r in w.many("pic-")]
+    if not photos:
+        raise Failed("Add at least one photo of the face.")
+    w.part(0, 6, "Finding the face in your photos")
+    if c.have("aura"):
+        trimmed = await think(trim_faces, photos)
+        if not trimmed:
+            raise Failed("No face was found in your photos. Use sharp photos where the face is clear and not too small.")
+        first = trimmed[0][1]
+        for n, (_, face) in enumerate(trimmed[1:], 2):
+            if first is not None and face is not None and float(face @ first) < SAME * 0.55:
+                raise Failed(f"Photo {n} seems to show another person than photo 1. Use photos of one person only.")
+        faces = [crop for crop, _ in trimmed]
+        known = np.stack([f for _, f in trimmed if f is not None]) if any(f is not None for _, f in trimmed) else np.zeros((0, 512))
+        identity = await think(EYES.identity, [array(faces[0])]) if with_swap(style) else None
+    else:
+        # Without the face models the photos go in whole, and nothing is checked.
+        faces, known, identity = photos, np.zeros((0, 512)), None
+    refs = faces[:3]
+    which = ", ".join(f"image {i + 1}" for i in range(len(refs)))
+    done: list[tuple[str, Image.Image]] = []
+    for i, (key, name, view) in enumerate(FACE_CARD):
+        w.part(6 + 74 * i / len(FACE_CARD), 6 + 74 * (i + 1) / len(FACE_CARD), f"Drawing the face: {name.lower()}, {i + 1} of 7")
+        if key == "f1":
+            ask = (
+                f"Make an accurate face reference picture of the person in {which}. Copy the face exactly: the same face "
+                "shape, eyes, eyebrows, nose, lips, ears, skin tone and texture, freckles, moles and marks, age, hairline "
+                "and hair. Take nothing else from the photos: no background, no other people, no hands, no props."
+            )
+            use = refs
+        else:
+            ask = (
+                "Show the person in image 1 again, exactly the same face, hair and skin, in the same light and on the same "
+                "plain background, framed the same way. The other images are photos of the same person, for the details."
+            )
+            use = [done[0][1], *refs][:3]
+        im, _ = await draw_person(
+            w, key, f"{ask} Head and shoulders, the whole head in the picture, {view}.{keep} {tail}",
+            use, known, identity, seed + i * 31, full=full, steps=steps,
+        )  # fmt: skip
+        done.append((name, im))
+    if c.have("detail") and quality in ("high", "auto"):
+        for i, (name, im) in enumerate(done):
+            w.part(80 + 17 * i / len(done), 80 + 17 * (i + 1) / len(done), f"Adding fine detail, {i + 1} of 7")
+            big = pics.snap(im.width * 1.5, im.height * 1.5)
+            sharp = await w.draw(flows.detail_picture(w.lay(im), *big, seed + i))
+            done[i] = (name, sharp.resize(im.size, Image.Resampling.LANCZOS))
+    w.part(97, 100, "Putting the card together")
+    sheet = await think(face_sheet, [*done, ("Your photo", faces[0])])
+    w.out["pic-0.webp"] = pics.webp(sheet)
+    for i, (_, im) in enumerate(done, 1):
+        w.out[f"pic-{i}.webp"] = pics.webp(im)
 
 
 # ---------- Video ----------
@@ -537,14 +704,18 @@ def finished_size(width: int, height: int) -> tuple[int, int]:
 
 
 async def video(w: Work) -> None:
+    """Quality, from the Playground: "high" full steps and the fine-detail pass, "average" full steps without it,
+    "medium" the fast add-on. Shots send none: "auto" follows what the server is set to."""
     p, seed, sec = w.params, seed_of(w), float(w.params["sec"])
-    style = words.style_in(p["prompt"])
-    real, detail = style in words.REAL, BEST and c.have("detail")
+    style, quality = words.style_in(p["prompt"]), p.get("quality", "auto")
+    fast = quality == "medium" or (quality == "auto" and not BEST)
+    real = style in words.REAL
+    detail = c.have("detail") and (quality == "high" or (quality == "auto" and BEST))
     top = 70 if detail else 97
     if w.model == "h3":
-        made = await video_h3(w, p, seed, sec, real, top)
+        made = await video_h3(w, p, seed, sec, real, top, fast)
     else:
-        made = await video_wan(w, p, seed, sec, top)
+        made = await video_wan(w, p, seed, sec, top, fast)
     sound = made if w.model == "h3" and p["sound"] else None
     if detail:
         made = await sharpen(w, made, *finished_size(p["width"], p["height"]), 24, top, 97)
@@ -553,7 +724,7 @@ async def video(w: Work) -> None:
     w.meta["sec"] = sec
 
 
-async def video_h3(w: Work, p: dict, seed: int, sec: float, real: bool, top: float) -> bytes:
+async def video_h3(w: Work, p: dict, seed: int, sec: float, real: bool, top: float, fast: bool) -> bytes:
     limit = 1_050_000 if w.vram < 32 else 2_000_000
     size = pics.snap(p["width"], p["height"], 32, min(p["width"] * p["height"], limit))
     prompt, sheets = p["prompt"], []
@@ -583,12 +754,12 @@ async def video_h3(w: Work, p: dict, seed: int, sec: float, real: bool, top: flo
     first = w.lay(pics.fit(w.pic("first"), *size))
     last = w.lay(pics.fit(w.pic("last"), *size)) if "last" in w.files else None
     flow = flows.h3(
-        prompt, *size, sec, seed, first, last, [w.lay(s) for s in sheets], voices, loras, bool(p["sound"]), not BEST
+        prompt, *size, sec, seed, first, last, [w.lay(s) for s in sheets], voices, loras, bool(p["sound"]), fast
     )
     return (await w.run(flow))["out"][0]
 
 
-async def video_wan(w: Work, p: dict, seed: int, sec: float, top: float) -> bytes:
+async def video_wan(w: Work, p: dict, seed: int, sec: float, top: float, fast: bool) -> bytes:
     big = w.model == "wanf"
     size = pics.snap(p["width"], p["height"], 16, min(p["width"] * p["height"], 1_050_000 if big else 925_000))
     loras = []
@@ -606,7 +777,7 @@ async def video_wan(w: Work, p: dict, seed: int, sec: float, top: float) -> byte
     for i in range(passes):
         w.part(top * i / passes, top * (i + 1) / passes, f"Making the video{f', part {i + 1} of {passes}' if passes > 1 else ''}")
         end = w.lay(pics.fit(w.pic("last"), *size)) if "last" in w.files and i == passes - 1 else None
-        flow = flows.wan(p["prompt"], *size, sec / passes, seed + i, w.lay(frame), end, loras, big, not BEST)
+        flow = flows.wan(p["prompt"], *size, sec / passes, seed + i, w.lay(frame), end, loras, big, fast)
         got = await w.run(flow)
         parts.append(await pics.at_size(got["out"][0], *size, 24))
         frame = pics.rgb(got["end"][0])
@@ -671,9 +842,33 @@ async def speakers(w: Work, take: bytes, names: list[str]) -> list[tuple[int, in
 
 
 async def clip(w: Work) -> None:
-    w.params.setdefault("refs", [])
-    w.params.setdefault("loras", [])
+    """Playground clips: up to 10 photos. The clip starts from the first. H3 keeps the others as references (up to 9).
+    Wan starts from one picture only, so with more photos Qwen first makes the opening picture from all of them."""
+    p = w.params
+    p.setdefault("refs", [])
+    p.setdefault("loras", [])
+    p["refs"] = [r for r in p["refs"] if r["role"] in w.files]
+    if w.model != "h3" and p["refs"]:
+        w.part(0, 12, "Making the opening picture from your photos")
+        w.files["first"] = pics.webp(await opening(w, p))
+        p["refs"] = []
     await video(w)
+
+
+async def opening(w: Work, p: dict) -> Image.Image:
+    """One picture with what all the photos show, in the clip's shape. Qwen reads up to 3 pictures, so the first photo
+    stays on its own and the others share two sheets."""
+    first, others = w.pic("first"), [w.pic(r["role"]) for r in p["refs"]]
+    half = (len(others) + 1) // 2
+    sheets = [first] + [pics.side_by_side(g) for g in (others[:half], others[half:]) if g]
+    size = pics.snap(p["width"], p["height"], 16, 1_048_576)
+    ask = (
+        f"{p['prompt']}\n"
+        "The opening picture of a film shot. Picture 1 is the scene and the way it is framed. Put every person, "
+        "thing and place shown in the other pictures into it, each exactly as shown: the same face, hair, clothes and "
+        "body. Natural light, one consistent scene."
+    )
+    return await w.qwen(ask, sheets, size, seed_of(w), full=p.get("quality", "auto") != "medium")
 
 
 # ---------- Checking and repairing ----------

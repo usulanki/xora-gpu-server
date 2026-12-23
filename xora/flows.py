@@ -68,11 +68,17 @@ def klein(
 
 
 # ---------- Qwen-Image-Edit ----------
-def qwen(prompt: str, refs: list[str], width: int, height: int, seed: int, full: bool = False, angle: bool = False) -> Flow:
-    """Edits up to three pictures into one. `full` takes 40 steps, otherwise 8 with the fast add-on."""
+def qwen(
+    prompt: str, refs: list[str], width: int, height: int, seed: int, full: bool = False, angle: bool = False,
+    steps: int = 40, loras: list[tuple[str, float]] | None = None,
+) -> Flow:  # fmt: skip
+    """Edits up to three pictures into one. `full` takes `steps` (40, or 25 for "average"), otherwise 8 with the fast add-on.
+    `loras`: community add-ons, laid on the model first, under the fast and angle add-ons."""
     g = Flow()
     model, clip, v = unet(g, c.QWEN), text(g, c.QWEN_TEXT, "qwen_image"), vae(g, c.QWEN_VAE)
-    steps, cfg = (40, 4.0) if full else (4, 1.0) if angle else (8, 1.0)
+    for name, weight in loras or []:
+        model = lora(g, model, name, weight)
+    steps, cfg = (steps, 4.0) if full else (4, 1.0) if angle else (8, 1.0)
     if angle:
         model = lora(g, model, c.ANGLES.name, 0.9)
     if not full:

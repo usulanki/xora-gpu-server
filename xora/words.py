@@ -103,3 +103,16 @@ def legend(refs: list[dict], loras: list[dict]) -> str:
         handle = x["name"].removeprefix("xora_")
         out.append(f"{handles.get(handle, 'The place' if x['weight'] < 1 else handle)} is {x['name']}.")
     return " ".join(out)
+
+
+def extend(wish: str) -> str:
+    """For a picture that is extended beyond its edges: the middle stays, the blurred border becomes more of the scene."""
+    more = f" In the new parts: {wish.strip()}" if wish.strip() else ""
+    return (
+        "Zoom out and extend this photograph beyond its edges. The sharp picture in the middle stays exactly as it is: "
+        "the same people, place, camera angle, lens, height and perspective, the same light and colours. Replace the "
+        "blurred border with more of the same scene, continuing every line, surface, shadow and object naturally out "
+        "to the new edges, as if the camera had always seen this much. Keep every character consistent: where a "
+        "person reaches past the old edge, continue the same body, clothes and pose, and anyone new matches the "
+        "scene. Never change a face. No frame, no border, no blur, no seams, no repeated objects or people." + more
+    )

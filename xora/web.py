@@ -13,12 +13,15 @@ from aiohttp import web
 
 from . import PROTOCOL, VERSION
 from . import catalog as c
+from . import community
 from .jobs import Jobs, now_ms
+from .meter import Meter
 from .passes import EMPTY_SHA, Gate, No, read_key
 from .settings import HERE, KEY
 
 JOB = re.compile(r"^/v1/jobs/([a-z0-9]{6,40})(?:/(start|files|results)(?:/([\w.%-]+))?)?$", re.ASCII)
 MODEL = re.compile(r"^/v1/models/(\w{1,20})$", re.ASCII)
+LORA = re.compile(r"^/v1/loras/([a-z0-9][a-z0-9_-]{0,39})$", re.ASCII)
 SMALL = 8_000_000  # Bytes of a request that is not a file.
 
 
@@ -28,6 +31,9 @@ class Door:
         self.refused: deque[dict] = deque(maxlen=200)
         self.coming: dict[str, int] = {}
         self.fetching: asyncio.Task | None = None
+        # Community LoRAs on their way, by source: how far, or why they could not come.
+        self.loras: dict[str, dict] = {}
+        self.meter = Meter()
 
     def app(self) -> web.Application:
         app = web.Application(client_max_size=SMALL)
@@ -71,6 +77,9 @@ class Door:
         if method == "GET" and path == "/v1/info":
             await self.body(req, allow("read"))
             return web.json_response(self.info())
+        if method == "GET" and path == "/v1/metrics":
+            await self.body(req, allow("read"))
+            return web.json_response(await self.meter.read())
         if method == "PUT" and path == "/v1/key":
             return await self.new_key(await self.body(req, allow("key")))
         if method == "DELETE" and path == "/v1/memory":
@@ -79,6 +88,14 @@ class Door:
         if method == "POST" and (m := MODEL.match(path)):
             await self.body(req, allow("model"))
             return self.install(m[1])
+        if method == "GET" and path == "/v1/loras":
+            await self.body(req, allow("read"))
+            return web.json_response({"loras": community.listed(), "coming": list(self.loras.values())})
+        if method == "POST" and path == "/v1/loras":
+            return self.add_lora(await self.body(req, allow("model")))
+        if method == "DELETE" and (m := LORA.match(path)):
+            await self.body(req, allow("model"))
+            return web.json_response({"removed": community.remove(m[1])})
         m = JOB.match(path)
         if not m:
             allow("read")
@@ -175,6 +192,57 @@ class Door:
             print(f"{time.strftime('%H:%M:%S')}  {id} {'is installed' if not code else 'could not be installed'}", flush=True)
         finally:
             self.coming.pop(id, None)
+
+    def add_lora(self, body: bytes) -> web.Response:
+        """Starts bringing a community LoRA: {"source": link, "name": optional, "weight": optional}."""
+        try:
+            ask = json.loads(body)
+            source = str(ask["source"]).strip()
+            name = community.name_of(str(ask["name"])) if ask.get("name") else None
+            weight = float(ask.get("weight", 1.0))
+        except (ValueError, KeyError, TypeError):
+            raise No(400, "Say where the LoRA is") from None
+        if not source or len(source) > 600:
+            raise No(400, "Say where the LoRA is")
+        if self.loras.get(source, {}).get("state") == "downloading":
+            return web.json_response({})
+        self.loras[source] = {"source": source, "state": "downloading", "progress": 0}
+        before = self.fetching
+        self.fetching = asyncio.create_task(self.fetch_lora(source, name, weight, before))
+        return web.json_response({})
+
+    async def fetch_lora(self, source: str, name: str | None, weight: float, before: asyncio.Task | None) -> None:
+        """One download after the other, like the models, in a program of its own."""
+        coming = self.loras[source]
+        try:
+            if before:
+                await asyncio.wait({before})
+            more = [*(["--name", name] if name else []), "--weight", str(weight)]
+            p = await asyncio.create_subprocess_exec(
+                sys.executable, "-m", "xora.community", "add", source, *more, "--json", cwd=HERE,
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            )  # fmt: skip
+            assert p.stdout
+            try:
+                while line := await p.stdout.readline():
+                    with contextlib.suppress(ValueError, KeyError, TypeError):
+                        said = json.loads(line)
+                        if "error" in said:
+                            coming["error"] = str(said["error"])[:300]
+                        if "progress" in said:
+                            coming["progress"] = int(said["progress"])
+                code = await p.wait()
+            finally:
+                if p.returncode is None:
+                    p.kill()
+            if code:
+                coming.update(state="failed", error=coming.get("error") or "It could not be added. Try again.")
+            else:
+                self.loras.pop(source, None)
+            print(f"{time.strftime('%H:%M:%S')}  LoRA {source} {'is added' if not code else 'could not be added'}", flush=True)
+        except asyncio.CancelledError:
+            self.loras.pop(source, None)
+            raise
 
     async def close(self) -> None:
         if self.fetching:

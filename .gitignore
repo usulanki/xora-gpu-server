@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+# Your own list of community LoRAs: kept on the server, never in git.
+loras.txt

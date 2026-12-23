@@ -52,7 +52,7 @@ bash start.sh
 
 The first installation downloads up to 350 GB. If it stops, start it again and it continues.
 
-To try Xora with less, name the models: `bash install.sh qwen flux aura h3` needs about 130 GB. `bash install.sh --list` shows all names and sizes. You can add the others later, here or with **Install** on the Engines screen.
+To try Xora with less, name the models: `bash install.sh qwen angles light aura h3 real` needs about 130 GB. FLUX.2 klein is left out of a full installation for now, because Qwen-Image-Edit makes the stills. Add it later with `bash install.sh flux`. `bash install.sh --list` shows all names and sizes. You can add the others later, here or with **Install** on the Engines screen.
 
 ## 4. Connect Xora
 
@@ -108,10 +108,10 @@ Then choose **Create & Use**.
    ```
 
    About 32 GB is ideal. Under 8 GB is too little for long videos: delete this server and choose another offer before you install.
-4. Install and start. Leave out `HF_TOKEN=...` if you have no token.
+4. Install and start. This set needs no Hugging Face token.
 
    ```bash
-   HF_TOKEN=hf_yourtoken bash install.sh qwen flux aura h3
+   bash install.sh qwen angles light aura h3 real
    bash start.sh
    ```
 
@@ -172,6 +172,29 @@ The new light or the repaired face is thrown away when it makes the face or the 
 - **Training** needs all of the graphics memory and takes hours. Other jobs wait.
 - **Training belongs to its model.** A character trained on a server with klein 9B cannot be used on one with klein 4B, or the other way round. Xora tells you when that happens.
 
+## Community LoRAs for Qwen
+
+Add-ons other people made for Qwen-Image, from Hugging Face, Civitai or a direct link. They stay on the server's disk, in `models/loras/community`.
+
+```
+cp loras.example.txt loras.txt      # then add one source a line
+bash start.sh                       # brings what is missing, then starts
+```
+
+Or by hand, while the server runs:
+
+```
+big/envs/server/bin/python -m xora.community add https://civitai.com/models/123 --name film-look --weight 0.8
+big/envs/server/bin/python -m xora.community list
+big/envs/server/bin/python -m xora.community remove film-look
+```
+
+- Only `.safetensors` files are taken: they hold numbers, never code. Each file is checked: it must be a LoRA, and one made for Qwen-Image. LoRAs for FLUX, Wan or Stable Diffusion are refused.
+- Civitai often needs a key: `export CIVITAI_TOKEN=...` before `start.sh`. Hugging Face uses the same token as the install.
+- Trigger words come from Civitai, or from the file itself, and are put in front of the prompt.
+- LoRAs made for Qwen-Image and for Qwen-Image-Edit-2509 usually work on 2511 too, sometimes weaker. Try a weight between 0.6 and 1.0.
+- A job asks for them with `"community": [{"name": "film-look", "weight": 0.8}]`. Every Qwen picture of that job takes them: pictures, extend steps, face card views.
+
 ## What stays on the server
 
 | On its disk | In memory only |
@@ -191,6 +214,7 @@ Put these in front of the command, for example `XORA_PORT=9000 bash start.sh`.
 | `XORA_RAM` | Memory folder for jobs | `/dev/shm/xora` |
 | `XORA_QUALITY` | `best`, or `fast` for drafts | `best` |
 | `XORA_KEEP_GB` | How much trained files may stay in memory between jobs, if you allow that in Xora | `4` |
+| `CIVITAI_TOKEN` | Your Civitai key, for community LoRAs that need one | none |
 
 ## If something goes wrong
 
@@ -205,5 +229,3 @@ Put these in front of the command, for example `XORA_PORT=9000 bash start.sh`.
 ## For development
 
 `python -m pytest` tests the server without a graphics card, with stand-ins for the models. `python tests/check_flows.py path/to/ComfyUI` checks every workflow against the real ComfyUI. The contract with the app is in `../studio/shared/protocol.ts`.
-#   x o r a - g p u - s e r v e r  
- 

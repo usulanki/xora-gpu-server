@@ -129,6 +129,11 @@ def size(models: list[Model]) -> float:
     return sum(x.size / 1e9 if isinstance(x, File) else x.gb for x in things.values())
 
 
+# Left out of a full install for now: Qwen-Image-Edit makes the stills. To add one later, name it:
+#   ./install.sh flux        (or use Install on the Engines screen in Xora)
+LATER = ("flux",)
+
+
 def for_card() -> list[Model]:
     """Everything that fits this card. The full-size Wan 2.2 needs a big one, where it replaces nothing."""
     import subprocess
@@ -140,7 +145,7 @@ def for_card() -> list[Model]:
         vram = round(int(said.split()[0]) / 1024)
     except (OSError, ValueError, IndexError):
         vram = 24
-    return [m for m in ALL if m.vram <= max(24, vram)]
+    return [m for m in ALL if m.vram <= max(24, vram) and m.id not in LATER]
 
 
 def show(models: list[Model]) -> None:

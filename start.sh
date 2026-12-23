@@ -9,4 +9,6 @@ fi
 export XORA_BIG PYTHONDONTWRITEBYTECODE=1
 export PATH="$XORA_BIG/bin:$PATH"
 [ -x "$XORA_BIG/envs/server/bin/python" ] || { echo "Run ./install.sh first." >&2; exit 1; }
+# Community LoRAs listed in loras.txt that are not here yet. One that fails is told, and the server still starts.
+if [ -f loras.txt ]; then "$XORA_BIG/envs/server/bin/python" -m xora.community sync || true; fi
 exec "$XORA_BIG/envs/server/bin/python" -m xora
