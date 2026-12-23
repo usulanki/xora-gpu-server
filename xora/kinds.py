@@ -238,26 +238,37 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
     upper = [x for x in wear if x["layer"] in ("Top", "One-piece", "Outer")] if dressed else []
     top = max(upper, key=lambda x: words.WEAR[x["layer"]][0]) if upper else None
     top_pic = w.pic(top["role"]) if top else None
+    keep = (
+        "Only what is worn changes: the face, expression, hair, skin, pose, framing, light and background stay exactly "
+        f"as in image 1. {words.VIEWS['f1']}. {about} {look}"
+    )
     # Shoes or trousers alone do not show in a face picture, so the front face stays as it is then.
-    if top or any(x["layer"] == "Accessories" for x in wear):
-        w.part(30, 34, "Dressing the front face")
-        if top:
-            ask = (
-                f"Image 2 is a {top['name']}. Image 3 shows the same person as image 1 in their new outfit. Dress the upper "
-                f"body in image 1 exactly as in image 3, with the {top['name']} of image 2: the same cut, neckline, collar, "
-                "colour, pattern and fabric. Nothing of the old clothes stays."
-            )
-            refs = [done["f1"], top_pic, done["b1"]]
-        else:
-            ask = "Image 2 shows the person of image 1 in a new outfit. Dress the person in image 1 exactly as in image 2."
-            refs = [done["f1"], done["b1"]]
+    if top:
+        w.part(30, 32, "Dressing the front face")
         done["f1"], _ = await draw_person(
             w, "f1",
-            f"{ask} Only the clothes and what is worn change: the face, expression, hair, skin, pose, framing, light and "
-            f"background stay exactly as in image 1. {words.VIEWS['f1']}. {about} {look}",
-            refs, known, identity, seed + 6, full=True,
+            f"Image 2 is a {top['name']}. Image 3 shows the same person as image 1 in their new outfit. Dress the upper "
+            f"body in image 1 exactly as in image 3, with the {top['name']} of image 2: the same cut, neckline, collar, "
+            f"colour, pattern and fabric. Nothing of the old clothes stays. {keep}",
+            [done["f1"], top_pic, done["b1"]], known, identity, seed + 6, full=True,
         )  # fmt: skip
-    clothes = " Wearing exactly the clothes of image 2, not the clothes of image 1." if dressed else ""
+    # Jewellery and accessories go onto the front face from their own shop pictures, two at a time: on the full body
+    # they are too small to carry over. Every other face picture copies them from the front face.
+    accs = [x for x in wear if x["layer"] == "Accessories"] if dressed else []
+    pairs = [accs[i : i + 2] for i in range(0, len(accs), 2)]
+    for g, pair in enumerate(pairs):
+        w.part(32 + 2 * g / len(pairs), 32 + 2 * (g + 1) / len(pairs), "Adding the accessories")
+        pieces = " ".join(f"Put on the {x['name']} from image {n + 2}." for n, x in enumerate(pair))
+        done["f1"], _ = await draw_person(
+            w, "f1",
+            f"Add accessories to the person in image 1. {pieces} Each one is worn in its usual place, such as earrings "
+            "on the ears and a necklace or neck piece around the neck, and copies the shape, metal, stones and colour of "
+            f"its picture exactly. The clothes stay as they are. {keep}",
+            [done["f1"], *(w.pic(x["role"]) for x in pair)], known, identity, seed + 7 + g, full=True,
+        )  # fmt: skip
+    clothes = (
+        " Wearing exactly the clothes, jewellery and accessories of image 2, not the clothes of image 1." if dressed else ""
+    )
     scores: list[float] = []
     todo = [k for k in words.VIEWS if k not in done]
     for i, key in enumerate(todo):
@@ -267,7 +278,10 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
         w.part(low + step * i, low + step * (i + 1), f"Building {name}, {i + 1} of {len(todo)}")
         lead = done["b1"] if key[0] == "b" else done["f1"]
         refs = [lead, done["f1"]] if key[0] == "b" else [lead]
-        ask = f"Show the person in image 1 again: the same face, hair, skin, build and clothes. {words.VIEWS[key]}."
+        ask = (
+            "Show the person in image 1 again: the same face, hair, skin, build, clothes, jewellery and accessories. "
+            f"{words.VIEWS[key]}."
+        )
         if key in source and key not in own:
             # A picture of this side exists already. It keeps details that the front does not show.
             refs = [source[key], *refs][:3]

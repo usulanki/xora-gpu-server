@@ -16,7 +16,12 @@ LOOKS = {
 }
 CARD = "Plain light grey studio background, soft even light, one person only, no text."
 
-FACE = "Head and shoulders, the whole head in the picture"
+# Every face picture is framed the same: a little air above the hair, down to mid-chest, just above the nipple line.
+FACE = (
+    "A head-and-chest portrait framed from a little above the top of the hair down to mid-chest, cut just above the "
+    "nipple line, with the whole head, the neck, both shoulders and the upper chest in the picture, the face not "
+    "filling the frame"
+)
 # Close-ups magnify the skin. Without this they show every pore, which reads as harsh rather than real.
 SOFT = (
     "Beauty close-up in soft, flattering diffused light: smooth, even, healthy skin with only a faint natural texture, "
@@ -36,10 +41,12 @@ BODY_SIDE = (
 )
 # The cover picture of a character: an editorial portrait. Image 1 is the face, image 2 the front body.
 COVER = (
-    "An editorial magazine cover portrait of the person in image 1, from the waist up, wearing only {wearing} on the "
-    "upper body, clean and well fitted. Their own face, hair and skin tone exactly as in image 1, with the body shape "
-    "of image 2. The head is turned a little to one side and the eyes look softly past the "
-    "camera; one hand rests lightly under the chin, with natural, relaxed fingers. A smooth warm gradient studio "
+    "An editorial magazine cover portrait of the person in image 1, from the head down to the middle of the torso, "
+    "wearing only {wearing} on the upper body, clean and well fitted, and exactly the jewellery and accessories worn "
+    "in image 1, if any. Their own face, hair and skin tone exactly as in image 1, with the body shape of image 2. A "
+    "three-quarter pose: the shoulders and body turned three-quarters towards the left edge of the picture, the face "
+    "turned back towards the camera, the eyes looking straight into the lens, a gentle, natural closed-mouth smile, "
+    "arms relaxed at the sides and out of the frame. A smooth warm gradient studio "
     "backdrop from peach to dusty rose, softly blurred. Soft, glowing beauty light from the front and one side, a "
     "gentle sheen on the skin, smooth healthy skin with a faint natural texture."
 )
@@ -59,8 +66,8 @@ def cover_top(p: dict) -> str:
 BODY_DRESSED = (
     "Image 1 shows this side of the body, from the neck down, perhaps without a head. Image 2 is the whole person in "
     "their outfit, image 3 the face. Draw the whole person from head to feet, turned exactly as in image 1, with the "
-    "build of image 1, wearing exactly the clothes and shoes of image 2, not those of image 1, and the head, face and "
-    "hair of images 2 and 3."
+    "build of image 1, wearing exactly the clothes, shoes, jewellery and accessories of image 2, not those of image 1, "
+    "and the head, face and hair of images 2 and 3."
 )
 VIEWS = {
     "f1": f"{FACE}, facing the camera straight on, neutral expression",

@@ -67,11 +67,12 @@ def inside(im: Image.Image, w: int, h: int, colour: tuple = GREY) -> Image.Image
 
 
 def head_crop(im: Image.Image, box, shape: tuple[int, int]) -> Image.Image:
-    """Head and shoulders around a face, from above the hair down to mid-chest, in this shape. `box` is the face
+    """Head and chest around a face, from above the hair down to mid-chest, in this shape. `box` is the face
     (x0, y0, x1, y1), roughly brows to chin. A photo that shows little more than that stays as it is."""
     x0, y0, x1, y1 = (float(v) for v in box)
     fh = max(1.0, y1 - y0)
-    top, bottom = y0 - 0.8 * fh, y1 + 1.5 * fh
+    # Mid-chest, just above the nipple line, is about 1.7 face heights below the chin.
+    top, bottom = y0 - 0.8 * fh, y1 + 1.7 * fh
     h = bottom - top
     w = h * shape[0] / shape[1]
     left = (x0 + x1) / 2 - w / 2
