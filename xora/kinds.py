@@ -14,7 +14,7 @@ from . import catalog as c
 from . import community, flows, helpers, pics, train, words
 from .comfy import Comfy, Failed, Flow, put
 from .faces import EYES, SAME, array
-from .settings import BEST
+from .settings import BEST, QWEN21
 
 FACE_SIZE, BODY_SIZE, PORTRAIT_SIZE, VIEW_SIZE = (960, 1152), (720, 1520), (912, 1136), (1280, 720)
 FACE_MARK = 0.6
@@ -87,10 +87,30 @@ class Work:
         loras, words = self.picked
         if words:
             prompt = f"{words}. {prompt}"
+        if turbo(loras, more):
+            return await self.qwen21(prompt, refs, size, seed)
         return await self.draw(flows.qwen(prompt, [self.lay(r) for r in refs], *size, seed, loras=loras, **more))
+
+    async def qwen21(self, prompt: str, refs: list[Image.Image], size: tuple[int, int], seed: int) -> Image.Image:
+        """Qwen-Image-2.1 Turbo draws at a size of whole blocks of 32 pixels, so the picture is brought to the size asked."""
+        self.marks.add(c.BY_ID["qwen21"].name)
+        w, h = (max(256, round(x / 32) * 32) for x in size)
+        im = await self.draw(flows.qwen21(as_21(prompt), [self.lay(r) for r in refs], w, h, seed))
+        return im if im.size == size else pics.fit(im, *size)
 
     async def cut(self, im: Image.Image) -> Image.Image:
         return pics.opened((await self.run(flows.cutout(self.lay(im))))["out"][0]).convert("L")
+
+
+def turbo(loras: list, more: dict) -> bool:
+    """Qwen-Image-2.1 Turbo draws, when the server is set to it and has it. The angle add-on and community LoRAs
+    were made for Qwen-Image-Edit-2511, so those pictures stay on it."""
+    return QWEN21 and not loras and not more.get("angle") and c.have("qwen21")
+
+
+def as_21(prompt: str) -> str:
+    """Qwen-Image-2.1 knows its pictures as <image1>, <image2> …, where 2511 reads "image 1", "image 2"."""
+    return re.sub(r"\b[Ii]mage (\d{1,2})\b", r"<image\1>", prompt)
 
 
 def seed_of(w: Work) -> int:
@@ -168,12 +188,14 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
     done: dict[str, Image.Image] = {}
     # A real photo is the best card there is. It only gets the plain background, so the face is exactly the person's.
     untouched = style in words.REAL and not p["note"].strip() and not change
+    # Body photos show the body only, from the neck down. They are never the card as they are: the head is drawn on.
+    faces_own = sorted(k for k in own if k[0] != "b")
     w.part(0, 14, "Preparing your photos")
     if untouched:
-        for i, key in enumerate(sorted(own)):
+        for i, key in enumerate(faces_own):
             size = BODY_SIZE if key[0] == "b" else FACE_SIZE
             done[key] = await think(pics.on_studio, source[key], await w.cut(source[key]), *size, key[0] == "b")
-            w.tell((i + 1) / len(own))
+            w.tell((i + 1) / len(faces_own))
     if change:
         first = f"Change only this about the person in image 1: {change} Everything else stays exactly as it is: "
         first += "the same person, age, body, pose, framing, light and background. "
@@ -184,9 +206,10 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
         if key not in done:
             refs = [source[key]] + ([done["f1"]] if key == "b1" else [])
             same = "The face is the one in image 2. " if len(refs) > 1 else ""
-            done[key] = await w.qwen(
-                f"{first}{same}{words.VIEWS[key]}. {about} {look}", refs, sizes(key), seed, full=True
-            )
+            ask = f"{first}{same}"
+            if key == "b1" and key in own and not change:
+                ask = words.BODY_ONLY
+            done[key] = await w.qwen(f"{ask}{words.VIEWS[key]}. {about} {look}", refs, sizes(key), seed, full=True)
     # What the person looks like from now on. After a change it is the new face, not the old one.
     faces = [done["f1"]] if change or not untouched else [im for k, im in done.items() if k[0] == "f"]
     known = await think(EYES.learn, [array(im) for im in faces]) if c.have("aura") else np.zeros((0, 512))
@@ -206,6 +229,9 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
                 "Image 1 shows this side of a person. Image 2 shows how the person looks now. Redraw image 1 so that it "
                 f"is exactly the person in image 2. {words.VIEWS[key]}."
             )
+        elif key in own and key[0] == "b":
+            refs = [source[key], *refs][:3]
+            ask = f"{words.BODY_SIDE} {words.VIEWS[key]}."
         elif key in own:
             refs = [source[key], *refs][:3]
             ask = f"Image 1 and image 2 show the same person. Redraw image 1 in the look of image 2. {words.VIEWS[key]}."

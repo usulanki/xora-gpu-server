@@ -18,6 +18,17 @@ CARD = "Plain light grey studio background, soft even light, one person only, no
 
 FACE = "Head and shoulders, the whole head in the picture"
 BODY = "The whole body from head to feet, standing upright, arms relaxed, feet in the picture"
+# Body photos show the body only, from the neck down, often with no head at all. The head comes from the face.
+BODY_ONLY = (
+    "Make a character reference picture of one whole person. Image 1 shows the body: take only the body from the neck "
+    "down from it, exactly: the build, proportions, skin, clothes and shoes. It may show no head. Image 2 is the face: "
+    "take the head, face, hair and skin tone only from it. Join them naturally, with a head in proportion to the body. "
+)
+BODY_SIDE = (
+    "Image 1 shows this side of the body, from the neck down, perhaps without a head. Image 2 is the whole person, "
+    "image 3 the face. Draw the whole person from head to feet, turned exactly as in image 1, with the body, clothes "
+    "and shoes of image 1 and the head, face and hair of images 2 and 3."
+)
 VIEWS = {
     "f1": f"{FACE}, facing the camera straight on, neutral expression",
     "f2": f"{FACE}, head and shoulders turned three-quarters towards the left edge of the picture, neutral expression",

@@ -131,7 +131,8 @@ def size(models: list[Model]) -> float:
 
 # Left out of a full install for now: Qwen-Image-Edit makes the stills. To add one later, name it:
 #   ./install.sh flux        (or use Install on the Engines screen in Xora)
-LATER = ("flux",)
+#   ./install.sh qwen21      Qwen-Image-2.1 Turbo, for research only: start the server with XORA_QWEN=2.1 to use it
+LATER = ("flux", "qwen21")
 
 
 def for_card() -> list[Model]:

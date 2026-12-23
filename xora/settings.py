@@ -32,6 +32,9 @@ HOST = os.environ.get("XORA_HOST", "0.0.0.0")
 COMFY_PORT = int(os.environ.get("XORA_COMFY_PORT", "8188"))
 # "best" adds the slow finishing steps: light matching, face repair on stills, detail and smoothing.
 BEST = os.environ.get("XORA_QUALITY", "best") != "fast"
+# "2.1" draws Qwen pictures with Qwen-Image-2.1 Turbo when it is installed: quicker, but for research only.
+# The angle add-on and community LoRAs were made for Qwen-Image-Edit-2511, so those pictures stay on it.
+QWEN21 = os.environ.get("XORA_QWEN", "2511").strip().lower() in ("2.1", "21", "turbo", "qwen21")
 # Trained files that may stay in memory between jobs, in GB.
 KEEP_GB = float(os.environ.get("XORA_KEEP_GB", "4"))
 # A job nobody asked about for this long is wiped.

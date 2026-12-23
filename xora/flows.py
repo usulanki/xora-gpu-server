@@ -102,6 +102,28 @@ def qwen(
     return g
 
 
+# ---------- Qwen-Image-2.1 Turbo ----------
+def qwen21(prompt: str, refs: list[str], width: int, height: int, seed: int) -> Flow:
+    """Edits up to ten pictures into one, in 8 steps. As the official Turbo template, with the size set by Xora.
+    `width` and `height` must be multiples of 32. Pictures are named <image1>, <image2> … in the prompt."""
+    g = Flow()
+    model = g("QwenImage21Cache", model=unet(g, c.QWEN21), device="auto", dtype="default")
+    clip, v = text(g, c.QWEN21_TEXT, "qwen_image"), vae(g, c.QWEN21_VAE)
+    images = {f"images.image_{i + 1}": picture(g, r) for i, r in enumerate(refs[:10])}
+    # The reference pictures are brought near 1024 × 1024 pixels, keeping their shape.
+    said = g("TextEncodeQwenImage21", images, clip=clip, vae=v, prompt=prompt, negative_prompt="", resolution=1024)
+    made = g(
+        "SamplerCustomAdvanced",
+        noise=g("RandomNoise", noise_seed=seed),
+        guider=g("CFGGuider", model=model, positive=said[0], negative=said[1], cfg=1.0),
+        sampler=g("KSamplerSelect", sampler_name="euler"),
+        sigmas=g("ManualSigmas", sigmas=c.QWEN21_SIGMAS),
+        latent_image=g("EmptyLatentImage", width=width, height=height, batch_size=1),
+    )
+    g.pictures("out", g("VAEDecode", samples=made, vae=v))
+    return g
+
+
 def relight(name: str, light_from: str, width: int, height: int, seed: int) -> Flow:
     """Keeps the picture and gives it the light of another one."""
     g = Flow()

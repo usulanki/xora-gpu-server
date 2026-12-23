@@ -136,6 +136,7 @@ Check that your results are in Xora, then **delete** the server. A stopped serve
 | `flux` | FLUX.2 klein 9B | Stills with your trained faces | FLUX non-commercial | **Mark** |
 | `flux`, without a token | FLUX.2 klein 4B | The same, smaller | Apache 2.0 | Yes |
 | `qwen` | Qwen-Image-Edit-2511 | Cards, looks, edits | Apache 2.0 | Yes |
+| `qwen21` | Qwen-Image-2.1 Turbo | Cards, looks, edits in 8 steps, if you switch to it | Qwen Research | **Mark** |
 | `angles` | Multiple-Angles add-on | 96 camera positions of a place | Apache 2.0 | Yes |
 | `light` | Qwen light add-ons | Matches the light on people to the place | Apache 2.0 | Yes |
 | `h3` | MiniMax H3 | Video with sound | MiniMax community | With limits: up to US$20 million yearly revenue, not in the US, EU, UK or South Korea |
@@ -195,6 +196,19 @@ big/envs/server/bin/python -m xora.community remove film-look
 - LoRAs made for Qwen-Image and for Qwen-Image-Edit-2509 usually work on 2511 too, sometimes weaker. Try a weight between 0.6 and 1.0.
 - A job asks for them with `"community": [{"name": "film-look", "weight": 0.8}]`. Every Qwen picture of that job takes them: pictures, extend steps, face card views.
 
+## Qwen-Image-2.1 Turbo instead of 2511
+
+A quicker Qwen: 8 steps, up to ten reference pictures. Its licence allows research and evaluation only, so everything it draws gets the mark. It is not part of a full install.
+
+```
+bash install.sh qwen21              # about 17 GB
+XORA_QWEN=2.1 bash start.sh         # Qwen pictures now come from 2.1 Turbo
+```
+
+- Keep `qwen` installed: Xora still asks for it, and some pictures stay on it. The angle add-on and community LoRAs were made for Qwen-Image-Edit-2511, so a picture that needs them is drawn with 2511.
+- Start without `XORA_QWEN` to go back to 2511. Nothing else changes.
+- The Quality setting of a job does not change 2.1 Turbo: it always takes its 8 steps. The detail pass still follows Quality.
+
 ## What stays on the server
 
 | On its disk | In memory only |
@@ -213,6 +227,7 @@ Put these in front of the command, for example `XORA_PORT=9000 bash start.sh`.
 | `XORA_BIG` | Folder for models and programs | `big` in this folder. If this folder is outside `/workspace` and that disk exists: `/workspace/xora` |
 | `XORA_RAM` | Memory folder for jobs | `/dev/shm/xora` |
 | `XORA_QUALITY` | `best`, or `fast` for drafts | `best` |
+| `XORA_QWEN` | `2.1` draws Qwen pictures with Qwen-Image-2.1 Turbo, if `qwen21` is installed | `2511` |
 | `XORA_KEEP_GB` | How much trained files may stay in memory between jobs, if you allow that in Xora | `4` |
 | `CIVITAI_TOKEN` | Your Civitai key, for community LoRAs that need one | none |
 

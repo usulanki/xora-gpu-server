@@ -125,7 +125,14 @@ ANGLES = f(
     "fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA", "qwen-image-edit-2511-multiple-angles-lora.safetensors", LORA
 )
 
-LIGHT = f(_QE, "split_files/diffusion_models/qwen_image_edit_2509_fp8mixed.safetensors", DIFF)
+_Q21 = "Comfy-Org/Qwen-Image-2.1"
+QWEN21 = f(_Q21, "diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors", DIFF)
+QWEN21_TEXT = f(_Q21, "text_encoders/qwen3vl_8b_int8_convrot.safetensors", TEXT)
+QWEN21_VAE = f(_Q21, "vae/qwen_image_2.1_vae_bf16.safetensors", VAE)
+# Its own 8-step schedule, from the official Turbo template.
+QWEN21_SIGMAS = "1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0"
+
+LIGHT = f(_QE,"split_files/diffusion_models/qwen_image_edit_2509_fp8mixed.safetensors", DIFF)
 LIGHT_MOVE = f(_QE, "split_files/loras/Qwen-Image-Edit-2509-Light-Migration.safetensors", LORA)
 LIGHT_SET = f(_QE, "split_files/loras/Qwen-Image-Edit-2509-Relight.safetensors", LORA)
 LIGHT_FAST = f(
@@ -205,6 +212,12 @@ ALL = [
     Model(
         "qwen", "Qwen-Image-Edit-2511", "Cards, looks and edits", "Apache 2.0",
         HF + "Qwen/Qwen-Image-Edit-2511", "yes", (QWEN, QWEN_TEXT, QWEN_VAE, QWEN_FAST, CUTOUT),
+    ),
+    Model(
+        "qwen21", "Qwen-Image-2.1 Turbo", "Cards, looks and edits in 8 steps", "Qwen Research Licence",
+        HF + "Qwen/Qwen-Image-2.1-Turbo", "no", (QWEN21, QWEN21_TEXT, QWEN21_VAE, CUTOUT),
+        "For research and evaluation only. Used instead of Qwen-Image-Edit-2511 when the server starts with "
+        "XORA_QWEN=2.1. Pictures with the angle add-on or community LoRAs still use 2511.",
     ),
     Model(
         "angles", "Multiple-Angles add-on", "96 camera positions of a place", "Apache 2.0",
