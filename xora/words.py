@@ -36,12 +36,25 @@ BODY_SIDE = (
 )
 # The cover picture of a character: an editorial portrait. Image 1 is the face, image 2 the front body.
 COVER = (
-    "An editorial magazine cover portrait of the person in image 1, from the waist up, {wearing}. Their own face, hair "
-    "and skin tone exactly as in image 1. The head is turned a little to one side and the eyes look softly past the "
+    "An editorial magazine cover portrait of the person in image 1, from the waist up, wearing only {wearing} on the "
+    "upper body, clean and well fitted. Their own face, hair and skin tone exactly as in image 1, with the body shape "
+    "of image 2. The head is turned a little to one side and the eyes look softly past the "
     "camera; one hand rests lightly under the chin, with natural, relaxed fingers. A smooth warm gradient studio "
     "backdrop from peach to dusty rose, softly blurred. Soft, glowing beauty light from the front and one side, a "
     "gentle sheen on the skin, smooth healthy skin with a faint natural texture."
 )
+COVER_TOPS = {
+    "woman": "a plain white ribbed sleeveless tank top with a scoop neckline and wide shoulder straps",
+    "other": "a plain white short-sleeved crew-neck cotton T-shirt",
+}
+
+
+def cover_top(p: dict) -> str:
+    """The top of the cover picture: by gender, from Xora, or from the words about the person for older jobs."""
+    gender = str(p.get("gender") or "").lower() or ("woman" if " woman" in f" {p.get('about', '').lower()}" else "")
+    return COVER_TOPS["woman" if gender == "woman" else "other"]
+
+
 # The same, when the card wears clothes from the shop: only the turn and the build come from the photo.
 BODY_DRESSED = (
     "Image 1 shows this side of the body, from the neck down, perhaps without a head. Image 2 is the whole person in "

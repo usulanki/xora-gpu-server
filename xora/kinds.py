@@ -197,7 +197,7 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
         done["f1"] = await think(pics.on_studio, source["f1"], await w.cut(source["f1"]), *FACE_SIZE, False)
     if change:
         first = f"Change only this about the person in image 1: {change} Everything else stays exactly as it is: "
-        first += "the same person, age, body, pose, framing, light and background. "
+        first += "the same person, age, pose, framing, light and background. "
     else:
         first = "Make a character reference picture of the person in image 1. Keep the same face, age, skin and hair. "
     w.part(14, 24, "Building the front face and body")
@@ -295,17 +295,12 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
         if key in words.FACES and len(known):
             scores.append(score)
     w.part(92, 99, "Making the cover picture")
-    # The cover: an editorial portrait in the chosen top, or in the clothes of the front body when none was chosen.
-    wearing = (
-        f"dressed exactly as in image 2, the {top['name']} looking exactly like image 3: the same cut, neckline, "
-        "colour and fabric"
-        if top
-        else "dressed exactly as in image 2"
-    )
+    # The cover: an editorial portrait, always in a plain white top. Women wear a white tank top, men and everyone
+    # else a white T-shirt. The body shape comes from the front body, the face from the front face.
     portrait, score = await draw_person(
         w, "f1",
-        f"{words.COVER.format(wearing=wearing)} {about} {words.style(style)} No text.",
-        [done["f1"], done["b1"], *([top_pic] if top_pic else [])], known, identity, seed + 99, full=True,
+        f"{words.COVER.format(wearing=words.cover_top(p))} {about} {words.style(style)} No text.",
+        [done["f1"], done["b1"]], known, identity, seed + 99, full=True,
     )  # fmt: skip
     for key, im in done.items():
         w.give(key, im)
