@@ -196,8 +196,10 @@ def h3_frames(sec: float) -> int:
 def h3(
     prompt: str, width: int, height: int, sec: float, seed: int, first: str | None, last: str | None,
     refs: list[str], voices: list[str], loras: list[tuple[str, float]], sound: bool, fast: bool = False,
+    end: bool = False,
 ) -> Flow:  # fmt: skip
-    """Video with sound. With reference pictures it uses the reference model and pins the approved still to frame 0."""
+    """Video with sound. With reference pictures it uses the reference model and pins the approved still to frame 0.
+    With `end` the last frame comes out too, as "end": the next part of a long shot starts from it."""
     g = Flow()
     by_refs = bool(refs or voices)
     model = unet(g, c.H3_REFS if by_refs else c.H3_FIRST)
@@ -237,7 +239,11 @@ def h3(
         latent_image=latent,
     )
     heard = g("VAEDecodeAudio", samples=made, vae=ear) if sound else None
-    g.movie("out", g("VAEDecode", samples=made, vae=v), 24, heard)
+    seen = g("VAEDecode", samples=made, vae=v)
+    g.movie("out", seen, 24, heard)
+    if end:
+        # ImageFromBatch keeps the index inside the batch, so this is the last frame whatever the count.
+        g.pictures("end", g("ImageFromBatch", image=seen, batch_index=size["length"] - 1, length=1))
     return g
 
 

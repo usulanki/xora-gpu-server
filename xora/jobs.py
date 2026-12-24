@@ -61,6 +61,8 @@ class Job:
     step: str = "Receiving files"
     error: str = ""
     results: list[dict] = field(default_factory=list)
+    # Parts of a long video that are ready to watch while the job still runs. They are not results.
+    previews: list[dict] = field(default_factory=list)
     meta: dict = field(default_factory=dict)
     touched: float = field(default_factory=time.monotonic)
     gone: bool = False
@@ -69,8 +71,15 @@ class Job:
         said = {"error": self.error} if self.error else {}
         return {
             "state": self.state, "progress": self.progress, "step": self.step, **said, "results": self.results,
-            "meta": self.meta,
+            "previews": self.previews, "meta": self.meta,
         }  # fmt: skip
+
+    def offer(self, data: bytes) -> None:
+        if self.gone:
+            return
+        name = f"preview-{len(self.previews) + 1}.mp4"
+        self.out[name] = data
+        self.previews.append({"name": name, "sha256": sha(data), "bytes": len(data), "type": "video/mp4"})
 
 
 def checked(spec: object) -> dict:
@@ -157,7 +166,7 @@ class Jobs:
             if small(self.ram) and self.last and model != self.last and self.comfy.running():
                 await self.comfy.free()  # Below 64 GB the models of the job before leave too little room.
             self.last = model
-            w = Work(kind, model, job.spec["params"], files, self.comfy, self.vram, say, ram=self.ram)
+            w = Work(kind, model, job.spec["params"], files, self.comfy, self.vram, say, ram=self.ram, offer=job.offer)
             await KINDS[kind](w)
             if job.gone:
                 return
@@ -279,7 +288,7 @@ class Jobs:
         job.files.clear()
         job.out.clear()
         job.spec = {"kind": job.spec["kind"], "files": [], "params": {}, "model": ""}
-        job.meta, job.results = {}, []
+        job.meta, job.results, job.previews = {}, [], []
         if not self.now or self.now[0] is job:
             receipt["left"] = files_left()
         return receipt

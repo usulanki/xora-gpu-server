@@ -1,6 +1,7 @@
 """What the server does for each kind of job. The names of files and results are fixed in Xora's protocol."""
 
 import asyncio
+import contextlib
 import json
 import math
 import re
@@ -46,6 +47,8 @@ class Work:
     laid: int = 0
     picked: tuple[list[tuple[str, float]], str] | None = None  # The community LoRAs asked for, and their words.
     ram: float = 0  # GB of memory on this machine; 0 when unknown.
+    # Hands over a finished part of a long video while the rest is made, so Xora can show it at once.
+    offer: Callable[[bytes], None] = lambda _: None
 
     # ---------- Files ----------
     def pic(self, role: str) -> Image.Image:
@@ -1123,28 +1126,58 @@ async def video_h3(w: Work, p: dict, seed: int, sec: float, real: bool, top: flo
         own = [w.pic(r["role"]) for kind in ("face", "body") for r in refs if r["name"] == name and r["what"] == kind]
         sheets.append(pics.side_by_side(own, pics.sheet_height(own, area)))
     sheets += [pics.shrink(w.pic(r["role"]), area) for r in refs if r["what"] not in ("body", "face")]
-    voices = []
+    voices, more = [], []
     for i, v in enumerate(p.get("voices", [])[:3]):
         if v["role"] in w.files:
             voices.append(w.lay(await pics.wav(w.files[v["role"]], 32000, 12), "wav"))
             who = names.index(v["name"]) + 1 if v["name"] in names else None
-            prompt += f"\n<Audio {i + 1}> is the voice of {f'<Subject {who}>' if who else v['name']}."
+            more.append(f"<Audio {i + 1}> is the voice of {f'<Subject {who}>' if who else v['name']}.")
     loras = own_loras(w, "h3")
     handles = {r["role"].rsplit("-", 1)[0]: r["name"] for r in refs if r["what"] in ("body", "face")}
     for x in p.get("loras", []):
         name = handles.get(x["name"].removeprefix("xora_"))
         if name in names:
-            prompt += f"\n<Subject {names.index(name) + 1}> is {x['name']}."
+            more.append(f"<Subject {names.index(name) + 1}> is {x['name']}.")
+    lead = ""
     if real and c.have("real"):
         loras.append((c.H3_REAL.name, 0.7))
-        prompt = "r34l1sm " + prompt
-    w.part(0, top, "Making the video")
-    first = w.lay(pics.fit(w.pic("first"), *size))
-    last = w.lay(pics.fit(w.pic("last"), *size)) if "last" in w.files else None
-    flow = flows.h3(
-        prompt, *size, sec, seed, first, last, [w.lay(s) for s in sheets], voices, loras, bool(p["sound"]), fast
-    )
-    return (await w.run(flow))["out"][0]
+        lead = "r34l1sm "
+    # A long shot may come in parts, each with its own moments. Each part starts from the last frame of the one
+    # before, and is handed over as soon as it is made, so Xora shows the video while the rest is still coming.
+    parts = h3_parts(p, prompt, sec)
+    n, sound, made = len(parts), bool(p["sound"]), []
+    frame, last = pics.fit(w.pic("first"), *size), None
+    if "last" in w.files:
+        last = w.lay(pics.fit(w.pic("last"), *size))
+    shown = [w.lay(s) for s in sheets]
+    for i, (long, said) in enumerate(parts):
+        w.part(top * i / n, top * (i + 1) / n, f"Making the video{f', part {i + 1} of {n}' if n > 1 else ''}")
+        words = lead + "\n".join([said, *more])
+        flow = flows.h3(
+            words, *size, long, seed + i, w.lay(frame), last if i == n - 1 else None, shown, voices, loras, sound,
+            fast, end=i < n - 1,
+        )  # fmt: skip
+        got = await w.run(flow)
+        made.append(got["out"][0])
+        if n > 1:
+            w.offer(await pics.preview(got["out"][0], after=i > 0))
+        if i < n - 1:
+            frame = pics.rgb(got["end"][0])
+    return await pics.join(made, 24, sound)
+
+
+def h3_parts(p: dict, prompt: str, sec: float) -> list[tuple[float, str]]:
+    """The parts of an H3 shot: seconds and words for each. Xora sends them when the shot has moments to cut at."""
+    parts = []
+    for x in p.get("parts") or []:
+        with contextlib.suppress(KeyError, TypeError, ValueError):
+            long = float(x["sec"])
+            if 0.5 <= long <= sec and str(x["prompt"]).strip():
+                parts.append((long, str(x["prompt"])))
+    # Parts that do not add up to the shot are not used: the shot is made in one go, as before.
+    if len(parts) < 2 or abs(sum(s for s, _ in parts) - sec) > 0.3:
+        return [(sec, prompt)]
+    return parts
 
 
 async def video_wan(w: Work, p: dict, seed: int, sec: float, top: float, fast: bool) -> bytes:
