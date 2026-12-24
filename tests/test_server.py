@@ -324,7 +324,8 @@ async def test_people(pc: Pc):
     assert table["nodes"][-1]["scale"] == [0.83] * 3 and abs(table["nodes"][-1]["translation"][1] - 0.83) < 1e-9
     shirt = {"name": "Red shirt", "category": "Shirts", "layer": "Top", "prompt": "silk"}
     assert pics.opened((await pc.do("item", "flux", shirt, {}))[0]["item.webp"]).mode == "RGBA"
-    assert pics.opened((await pc.do("item", "qwen", shirt, {"photo-0": face}))[0]["item.webp"]).mode == "RGBA"
+    made = (await pc.do("item", "qwen", shirt, {"photo-0": face}))[0]
+    assert set(made) == {"item.webp", "left.webp", "right.webp", "back.webp"} and pics.opened(made["back.webp"]).mode == "RGBA"
     job = await pc.send("cards", "qwen", WHO, {"photo-f1": face})
     assert "front body" in (await pc.end(job))["error"]
     job = await pc.send("cards", "qwen", WHO, {"photo-f1": b"not a picture", "photo-b1": body})

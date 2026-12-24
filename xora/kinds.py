@@ -567,8 +567,25 @@ async def item(w: Work) -> None:
         )  # fmt: skip
     else:
         im = await w.draw(flows.klein(shot, [], *ITEM_SIZE, seed))
-    w.part(75, 99, "Cutting out the item")
+    sides = c.have("qwen")
+    w.part(*((40, 50) if sides else (75, 99)), "Cutting out the item")
     w.give("item", pics.shrink(await think(pics.with_mask, im, await w.cut(im)), REF_PIXELS))
+    if not sides:
+        return
+    # The same piece from the other three sides, like a hair style. The front on its grey background leads.
+    refs = [im, *(w.pic(r) for r in photos[:1])]
+    for i, (key, side) in enumerate(ITEM_SIDES.items()):
+        w.part(50 + 16 * i, 66 + 16 * i, f"The item {side}")
+        turned = await w.qwen(
+            f"Show the same {what} as image 1, seen {side}. Keep its cut, colour, pattern, fabric and details exactly"
+            f"{', as image 2 shows them' if len(refs) > 1 else ''}. Nobody wearing it, shaped as if worn, the whole "
+            "piece in the picture, on a plain light grey background, soft even light, true colours, no text.",
+            refs, ITEM_SIZE, seed + i + 1, full=True,
+        )  # fmt: skip
+        w.give(key, pics.shrink(await think(pics.with_mask, turned, await w.cut(turned)), REF_PIXELS))
+
+
+ITEM_SIDES = {"left": "from its left side", "right": "from its right side", "back": "from the back"}
 
 
 # ---------- Places ----------
