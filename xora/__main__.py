@@ -113,6 +113,47 @@ def check(own: dict) -> None:
         stop("the models are not installed yet. Run ./install.sh first.")
 
 
+def wanted() -> list[str]:
+    """Engines this server installs by itself when it starts, in the background, while it already takes work.
+    XORA_INSTALL lists them, separated by commas. Without it: the training kit. XORA_INSTALL=none installs nothing."""
+    said = os.environ.get("XORA_INSTALL", "trainer").strip()
+    if said.lower() in ("", "none", "no", "0"):
+        return []
+    ids = [x.strip() for x in said.split(",") if x.strip()]
+    for x in ids:
+        if x not in c.BY_ID:
+            print(f"Careful: XORA_INSTALL names {x}, which is not an engine. Known: {', '.join(c.BY_ID)}", flush=True)
+    return [x for x in ids if x in c.BY_ID]
+
+
+def still_to_get(m: c.Model) -> float:
+    """GB of this engine that are not on the disk yet. The free files count when there is no token."""
+    from .fetch import token
+
+    things = m.instead if m.instead and not token() else m.files
+    return sum((x.size / 1e9 if isinstance(x, c.File) else x.gb) for x in things if not x.here())
+
+
+def install_wanted(door: Door) -> None:
+    for i in wanted():
+        if c.have(i):
+            continue
+        m, need = c.BY_ID[i], still_to_get(c.BY_ID[i])
+        c.BIG.mkdir(parents=True, exist_ok=True)
+        free = shutil.disk_usage(c.BIG).free / 1e9
+        if need + 10 > free:
+            print(
+                f"Not installing {m.name}: it needs about {need:.0f} GB more and only {free:.0f} GB are free on the "
+                f"disk of {c.BIG}. Make room, or start with XORA_INSTALL=none to stop this message.", flush=True,
+            )  # fmt: skip
+            continue
+        door.install(i)
+        print(
+            f"Installing {m.name} in the background, about {need:.0f} GB. The server works meanwhile. "
+            "Engines in Xora shows how far it is.", flush=True,
+        )  # fmt: skip
+
+
 async def serve() -> None:
     own = machine()
     check(own)
@@ -147,6 +188,7 @@ async def serve() -> None:
     if marked:
         print(f"\n   Not for commercial use: {', '.join(marked)}")
     print("\nIn Xora, open GPU servers, choose Add a server, and enter the address and this code.\n", flush=True)
+    install_wanted(door)
 
     end = asyncio.Event()
     loop = asyncio.get_running_loop()
