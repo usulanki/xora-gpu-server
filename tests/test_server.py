@@ -292,7 +292,7 @@ async def test_people(pc: Pc):
     face, body = picture(600, 720), picture(500, 1000, "#225577")
     got, _ = await pc.do("cards", "qwen", WHO, {"photo-f1": face, "photo-b1": body, "photo-f3": picture(300, 300)})
     assert set(got) == {f"{k}.webp" for k in CARD}
-    assert pics.opened(got["f1.webp"]).size == (960, 1152) and pics.opened(got["b1.webp"]).size == (720, 1520)
+    assert pics.opened(got["f1.webp"]).size == (960, 1152) and pics.opened(got["b1.webp"]).size == (800, 1520)
     assert pics.opened(got["d1.webp"]).size == (1024, 1024) and pics.opened(got["portrait.webp"]).size == (912, 1136)
     cards = {f"card-{k}": got[f"{k}.webp"] for k in ("f1", "f2", "b1", "b2", "x1")}
     change = {**WHO, "ask": "short red hair", "scope": "Hair", "only": []}

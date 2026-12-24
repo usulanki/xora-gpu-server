@@ -199,7 +199,7 @@ class Comfy:
                             raise Failed("The graphics memory of this server is too small for this step.")
                         raise Failed(f"{d.get('node_type', 'A step')} failed: {d.get('exception_message', '').strip()}")
                 else:
-                    raise Failed("ComfyUI stopped in the middle of the work. " + " ".join(self.last[-3:]))
+                    raise Failed(await self._why_stopped())
             finally:
                 self.busy = None
             async with self.web.get(f"{self.base}/history/{pid}") as r:
@@ -212,7 +212,20 @@ class Comfy:
                 raise Failed(f"ComfyUI made nothing for {', '.join(missing)}.")
             return got
 
-    def _collect(self, output: dict) -> list[bytes]:
+    async def _why_stopped(self) -> str:
+        """ComfyUI went away without an error of its own: its exit code says who stopped it."""
+        assert self.process
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self.process.wait(), 10)
+        code, tail = self.process.returncode, " ".join(self.last[-3:])
+        if code in (-9, 137):
+            return (
+                "ComfyUI was stopped by the system: the server ran out of memory (RAM, not the graphics card). "
+                "Pick a server with more RAM, or make a shorter or smaller video. " + tail
+            )
+        if code in (-11, 139):
+            return "ComfyUI crashed (code 139). " + tail
+        return f"ComfyUI stopped in the middle of the work (code {code}). " + tail
         files = []
         for value in output.values():
             for x in value if isinstance(value, list) else []:

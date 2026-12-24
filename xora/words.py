@@ -34,17 +34,23 @@ STAND = (
     "hanging straight down, relaxed at the sides; no leaning, no tilt, no hand on the hip, no crossed legs, no posing"
 )
 BODY = f"The whole body from head to feet, {STAND}, the feet in the picture"
+# Picture models make people slimmer with every redraw. Each body picture says plainly that the shape stays.
+SHAPE = (
+    "Keep the body shape exactly as it is: the same weight and build, the same width of the shoulders, chest, "
+    "waist, belly, hips, thighs and arms in proportion to the height. Do not make the person thinner, slimmer, "
+    "taller, longer-legged or more muscular."
+)
 # Body photos show the body only, from the neck down, often with no head at all. The head comes from the face.
 BODY_ONLY = (
     "Make a character reference picture of one whole person. Image 1 shows the body: take only the body from the neck "
     "down from it, exactly: the build, proportions, skin, clothes and shoes. It may show no head. Image 2 is the face: "
     "take the head, face, hair and skin tone only from it. Join them naturally, with a head in proportion to the body. "
-    f"Whatever the pose in image 1, the person is {STAND}. "
+    f"Whatever the pose in image 1, the person is {STAND}. {SHAPE} "
 )
 BODY_SIDE = (
     "Image 1 shows this side of the body, from the neck down, perhaps without a head. Image 2 is the whole person, "
     "image 3 the face. Draw the whole person from head to feet, turned to the same side as in image 1 but "
-    f"{STAND}, with the body, clothes and shoes of image 1 and the head, face and hair of images 2 and 3."
+    f"{STAND}, with the body, clothes and shoes of image 1 and the head, face and hair of images 2 and 3. {SHAPE}"
 )
 # The cover picture of a character: an editorial portrait. Image 1 is the face, image 2 the front body.
 COVER = (
@@ -105,7 +111,7 @@ BODY_DRESSED = (
     "Image 1 shows this side of the body, from the neck down, perhaps without a head. Image 2 is the whole person in "
     "their outfit, image 3 the face. Draw the whole person from head to feet, turned to the same side as in image 1 "
     f"but {STAND}, with the build of image 1, wearing exactly the {{worn}} of image 2, not those of image 1, and the "
-    "head, face and hair of images 2 and 3."
+    f"head, face and hair of images 2 and 3. {SHAPE}"
 )
 VIEWS = {
     "f1": f"{FACE}, facing the camera straight on, neutral expression",

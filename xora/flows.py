@@ -70,19 +70,21 @@ def klein(
 # ---------- Qwen-Image-Edit ----------
 def qwen(
     prompt: str, refs: list[str], width: int, height: int, seed: int, full: bool = False, angle: bool = False,
-    steps: int = 40, loras: list[tuple[str, float]] | None = None,
+    steps: int = 40, loras: list[tuple[str, float]] | None = None, fine: bool = False,
 ) -> Flow:  # fmt: skip
     """Edits up to three pictures into one. `full` takes `steps` (40, or 25 for "average"), otherwise 8 with the fast add-on.
-    `loras`: community add-ons, laid on the model first, under the fast and angle add-ons."""
+    `loras`: community add-ons, laid on the model first, under the fast and angle add-ons. With `angle`, `fine` draws
+    in 8 steps with the 8-step add-on instead of 4: sharper camera positions of a place, a little slower."""
     g = Flow()
     model, clip, v = unet(g, c.QWEN), text(g, c.QWEN_TEXT, "qwen_image"), vae(g, c.QWEN_VAE)
     for name, weight in loras or []:
         model = lora(g, model, name, weight)
-    steps, cfg = (steps, 4.0) if full else (4, 1.0) if angle else (8, 1.0)
+    quick = angle and not fine
+    steps, cfg = (steps, 4.0) if full else (4, 1.0) if quick else (8, 1.0)
     if angle:
         model = lora(g, model, c.ANGLES.name, 0.9)
     if not full:
-        model = lora(g, model, (c.QWEN_FAST4 if angle else c.QWEN_FAST).name)
+        model = lora(g, model, (c.QWEN_FAST4 if quick else c.QWEN_FAST).name)
     model = g("CFGNorm", model=g("ModelSamplingAuraFlow", model=model, shift=3.1), strength=1.0)
     images = {f"image{i + 1}": near(g, picture(g, r), 1.0) for i, r in enumerate(refs[:3])}
 

@@ -16,7 +16,9 @@ from .comfy import Comfy, Failed, Flow, put
 from .faces import EYES, SAME, array
 from .settings import BEST, QWEN21
 
-FACE_SIZE, BODY_SIZE, PORTRAIT_SIZE, VIEW_SIZE = (960, 1152), (720, 1520), (912, 1136), (1280, 720)
+FACE_SIZE, BODY_SIZE, PORTRAIT_SIZE, VIEW_SIZE = (960, 1152), (800, 1520), (912, 1136), (1280, 720)
+# The size a view of a place is kept at: it fills the screen.
+BIG_VIEW = (1920, 1080)
 # Shop items are only ever reference pictures for Qwen, which brings every reference to 1 megapixel. They are drawn at
 # that size, and the cut-out is never larger, so no detail is made that Qwen throws away.
 ITEM_SIZE, REF_PIXELS = (912, 1136), 1024 * 1024
@@ -214,7 +216,8 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
             ask = f"{first}{same}"
             if key == "b1" and key in own and not change:
                 ask = words.BODY_ONLY
-            done[key] = await w.qwen(f"{ask}{words.VIEWS[key]}. {about} {look}", refs, sizes(key), seed, full=True)
+            shape = f" {words.SHAPE}" if key == "b1" else ""
+            done[key] = await w.qwen(f"{ask}{words.VIEWS[key]}.{shape} {about} {look}", refs, sizes(key), seed, full=True)
     # What the person looks like from now on. After a change it is the new face, not the old one.
     # The user's own face photos show the real person from more sides, so new views are checked against all of them.
     faces = [real or done["f1"]] + ([source[k] for k in sorted(own) if k[0] == "f" and k != "f1"] if untouched else [])
@@ -256,7 +259,7 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
             done["b1"] = await w.qwen(
                 f"{ask} Copy the cut, colour, pattern and fabric of each piece exactly, with natural folds and a good fit. "
                 "The person keeps the same face, hair, body shape, pose and framing"
-                f"{', and everything else they wear' if g else ''}. {words.VIEWS['b1']}. {about} {look}",
+                f"{', and everything else they wear' if g else ''}. {words.SHAPE} {words.VIEWS['b1']}. {about} {look}",
                 [done["b1"], *(w.pic(x["role"]) for x in group)], sizes("b1"), seed + 5 + g, full=True,
             )  # fmt: skip
         done["b1"], _ = await true_face(w, done["b1"], known, identity)
@@ -362,7 +365,8 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
             )  # fmt: skip
         elif under and key[0] in "fx":
             ask += f" The person wears {under}, not the top of any other image."
-        im, score = await draw_person(w, key, f"{ask} {about} {look}", refs, known, identity, seed + i + 1)
+        shape = f" {words.SHAPE}" if key[0] == "b" else ""
+        im, score = await draw_person(w, key, f"{ask}{shape} {about} {look}", refs, known, identity, seed + i + 1)
         done[key] = im
         if key in words.FACES and len(known):
             scores.append(score)
@@ -466,7 +470,7 @@ async def look(w: Work) -> None:
         body = await w.qwen(
             f"Dress the person in image 1. {pieces or 'Dress them as described.'} Copy the cut, colour, pattern and fabric "
             "of each piece exactly, with natural folds and a good fit. The person keeps the same face, hair, body shape, "
-            f"pose and framing, and everything they wear that was not mentioned. {tail}",
+            f"pose and framing, and everything they wear that was not mentioned. {words.SHAPE} {tail}",
             [body, *(w.pic(x["role"]) for x in group)], BODY_SIZE, seed + i, full=True,
         )  # fmt: skip
     styled = style_words(bool(hair), lips)
@@ -487,7 +491,12 @@ async def look(w: Work) -> None:
             if side
             else "Show the person in image 1 again in exactly the same outfit."
         )
-        w.give(key, await w.qwen(f"{first} {words.VIEWS[key]}. {tail}", [*side, body, face][:3], BODY_SIZE, seed + 20 + i))
+        w.give(
+            key,
+            await w.qwen(
+                f"{first} {words.VIEWS[key]}. {words.SHAPE} {tail}", [*side, body, face][:3], BODY_SIZE, seed + 20 + i
+            ),
+        )
     w.part(85, 99, "Making the portrait of this look")
     portrait, _ = await draw_person(
         w, "f1",
@@ -616,6 +625,8 @@ async def views(w: Work) -> None:
     if not shots:
         raise Failed("A location needs at least one photo or video.")
     first = pics.fit(shots[0], *size)
+    # Untouched, the main view is the photo itself, taken at full size: not made small first and enlarged again.
+    photo = pics.fit(shots[0], *BIG_VIEW)
     if p["note"].strip() or p["style"] not in words.REAL or tod:
         w.part(3, 8, "Making the main view")
         time = f" The time of day is {tod}." if tod else ""
@@ -623,10 +634,11 @@ async def views(w: Work) -> None:
             f"{p['note'].strip()}{time} Keep the place, its buildings, objects and the camera of image 1 as they are. No "
             f"people. {look}", [first], size, seed, full=True,
         )  # fmt: skip
+        photo = None
     todo = [k for k in keys if k != main]
     if main in keys:
         # The main view is the photo itself.
-        w.give(main, await sharp_view(w, first, seed))
+        w.give(main, await sharp_view(w, photo or first, seed))
     for i, k in enumerate(todo):
         w.part(8 + 91 * i / len(todo), 8 + 91 * (i + 1) / len(todo), f"Camera position {i + 2} of {len(todo) + 1}")
         refs, ask = [first], words.view(k)
@@ -634,15 +646,18 @@ async def views(w: Work) -> None:
             # The far sides are not in the first photo. Another photo of the place helps the model not to invent them.
             refs.append(pics.fit(shots[1 + (int(k[1]) - 2) % (len(shots) - 1)], *size))
             ask += ". Image 2 shows another part of the same place"
-        w.give(k, await sharp_view(w, await w.qwen(ask, refs, size, seed, angle=True), seed + i + 1))
+        # Eight steps where the server has the 8-step add-on: four left the views soft.
+        made = await w.qwen(ask, refs, size, seed, angle=True, fine=c.have("qwen"))
+        w.give(k, await sharp_view(w, made, seed + i + 1))
 
 
 async def sharp_view(w: Work, im: Image.Image, seed: int) -> Image.Image:
-    """The fine-detail pass, when the server has it. A view fills the screen, and the angle add-on draws it in 4 steps,
-    so without it the view looks soft. It comes back 1.5 times as large."""
+    """The fine-detail pass, when the server has it. A view fills the screen, so it comes back at full screen size,
+    1920 by 1080 for a wide view. A photo that is that large already only gets its detail restored."""
     if not c.have("detail"):
         return im
-    return await w.draw(flows.detail_picture(w.lay(im), *pics.snap(im.width * 1.5, im.height * 1.5), seed))
+    k = max(1.0, min(BIG_VIEW[0] / im.width, BIG_VIEW[1] / im.height))
+    return await w.draw(flows.detail_picture(w.lay(im), *pics.snap(im.width * k, im.height * k), seed))
 
 
 async def set3d(w: Work) -> None:
