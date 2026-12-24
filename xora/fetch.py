@@ -12,7 +12,9 @@ import json
 import os
 import shutil
 import sys
+import threading
 import time
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from . import envs
@@ -21,6 +23,11 @@ from .settings import BIG, MODELS
 
 os.environ.setdefault("HF_HOME", str(BIG / "hf"))
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+# Many connections per file instead of a few, for files that Hugging Face keeps in its Xet storage. It is read when
+# huggingface_hub is first imported, so it is set here, before that.
+os.environ.setdefault("HF_XET_HIGH_PERFORMANCE", "1")
+# How many files come at the same time. Each one is checked as soon as it is there, while the others still arrive.
+AT_ONCE = max(1, int(os.environ.get("XORA_FETCH_AT_ONCE", "4") or 4))
 
 LOUD = "--json" not in sys.argv
 
@@ -93,20 +100,46 @@ def get(model: Model) -> bool:
     from huggingface_hub.errors import GatedRepoError, HfHubHTTPError
 
     MODELS.mkdir(parents=True, exist_ok=True)
+    bytes_of = lambda x: x.size if isinstance(x, File) else x.gb * 1e9  # noqa: E731
+
+    def one(x) -> None:
+        try:
+            get_file(x) if isinstance(x, File) else get_repo(x)
+        except (GatedRepoError, HfHubHTTPError) as e:
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if isinstance(e, GatedRepoError) or status in (401, 403):
+                raise Closed(x.repo) from None
+            raise
 
     def every(things: tuple) -> None:
-        size = sum(x.size if isinstance(x, File) else x.gb * 1e9 for x in things) or 1
-        done = 0.0
-        for x in things:
-            report(progress=round(done / size * 100))
-            try:
-                get_file(x) if isinstance(x, File) else get_repo(x)
-            except (GatedRepoError, HfHubHTTPError) as e:
-                status = getattr(getattr(e, "response", None), "status_code", None)
-                if isinstance(e, GatedRepoError) or status in (401, 403):
-                    raise Closed(x.repo) from None
-                raise
-            done += x.size if isinstance(x, File) else x.gb * 1e9
+        missing = [x for x in things if not x.here()]
+        size = sum(bytes_of(x) for x in things) or 1
+        # Several files arrive at once, so the room for all of them is checked before the first one starts.
+        need = sum(bytes_of(x) for x in missing)
+        free = shutil.disk_usage(MODELS).free
+        if missing and free < need + 2e9:
+            raise SystemExit(f"The disk is too full for {model.name}. It needs {gb(need + 2e9)} free, and {gb(free)} are.")
+        done, lock = size - need, threading.Lock()
+        report(progress=round(done / size * 100))
+
+        def counted(x) -> None:
+            nonlocal done
+            one(x)
+            with lock:
+                done += bytes_of(x)
+                report(progress=round(done / size * 100))
+
+        # The biggest first, so the last minutes are not one large file on its own.
+        with ThreadPoolExecutor(max_workers=AT_ONCE) as pool:
+            jobs = [pool.submit(counted, x) for x in sorted(missing, key=bytes_of, reverse=True)]
+            finished, _ = wait(jobs, return_when=FIRST_EXCEPTION)
+            broken = next((j for j in finished if j.exception() is not None), None)
+            if broken:
+                # Files that have not started yet are not started. Those on their way finish, so nothing is lost.
+                for j in jobs:
+                    j.cancel()
+                wait(jobs)
+                broken.result()
         report(progress=100)
 
     try:

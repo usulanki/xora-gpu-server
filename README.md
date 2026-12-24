@@ -229,6 +229,7 @@ Put these in front of the command, for example `XORA_PORT=9000 bash start.sh`.
 | `XORA_QUALITY` | `best`, or `fast` for drafts | `best` |
 | `XORA_QWEN` | `2.1` draws Qwen pictures with Qwen-Image-2.1 Turbo, if `qwen21` is installed | `2511` |
 | `XORA_INSTALL` | Engines the server installs by itself at start, in the background, separated by commas. It checks the free disk first. `none` installs nothing | `trainer` (the training kit) |
+| `XORA_FETCH_AT_ONCE` | How many model files download at the same time. Lower it if the server's disk or line is slow | `4` |
 | `XORA_KEEP_GB` | How much trained files may stay in memory between jobs, if you allow that in Xora | `4` |
 | `CIVITAI_TOKEN` | Your Civitai key, for community LoRAs that need one | none |
 
