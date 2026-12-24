@@ -222,43 +222,66 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
     identity = await think(EYES.identity, [array(real or done["f1"])]) if with_swap(style) else None
     if real is not None:
         done["f1"], _ = await true_face(w, done["f1"], known, identity)
-    # Clothes from the shop, of any kind: the front body puts them on, two pieces at a time, then the front face takes
-    # the same outfit. Every other picture is drawn from these two, so the clothes in the photos are gone from the card.
+    # The card wears only what was chosen in the shop. The first step takes off every piece of the photos' clothes,
+    # so none of it stays. Where no chosen piece covers the upper or lower body, the person wears a plain white T-shirt
+    # or black denim shorts instead: with nothing chosen, that is the whole outfit. Shop pieces go on two at a time.
     wear = sorted(p.get("items") or [], key=lambda i: words.WEAR.get(i["layer"], (5, ""))[0])
-    dressed = bool(wear) and not change
+    dressed = not change
+    fill = words.plain_fill({x["layer"] for x in wear}) if dressed else []
+    layers = {x["layer"] for x in wear}
+
+    def worn_as(layer: str) -> str:
+        # Inner wear with nothing chosen over it is what shows on the upper body.
+        if layer == "Inner" and not layers & {"One-piece", "Top", "Outer"}:
+            return "as the only piece on the upper body, with nothing over it"
+        return words.WEAR.get(layer, (5, "as usual"))[1]
+
     if dressed:
-        groups = [wear[i : i + 2] for i in range(0, len(wear), 2)]
+        groups = [wear[i : i + 2] for i in range(0, len(wear), 2)] or [[]]
         for g, group in enumerate(groups):
             w.part(24 + 6 * g / len(groups), 24 + 6 * (g + 1) / len(groups), "Dressing the front body")
             pieces = " ".join(
-                f"Put on the {x['name']} from image {n + 2}, worn {words.WEAR.get(x['layer'], (5, 'as usual'))[1]}."
-                for n, x in enumerate(group)
+                f"Put on the {x['name']} from image {n + 2}, worn {worn_as(x['layer'])}." for n, x in enumerate(group)
             )
+            if g == 0:
+                plain = (
+                    f" They wear {' and '.join(fill)}{' where no other piece is named' if group else ''}." if fill else ""
+                )
+                ask = (
+                    "Dress the person in image 1 in a new outfit. Take off every piece of clothing they wear now: nothing "
+                    f"of their old clothes stays.{plain} {pieces} Their shoes stay unless new ones are named."
+                )
+            else:
+                ask = f"Dress the person in image 1. {pieces}"
             done["b1"] = await w.qwen(
-                f"Dress the person in image 1. {pieces} Copy the cut, colour, pattern and fabric of each piece exactly, "
-                "with natural folds and a good fit. The person keeps the same face, hair, body shape, pose and framing, "
-                f"and everything they wear that was not mentioned. {words.VIEWS['b1']}. {about} {look}",
+                f"{ask} Copy the cut, colour, pattern and fabric of each piece exactly, with natural folds and a good fit. "
+                "The person keeps the same face, hair, body shape, pose and framing"
+                f"{', and everything else they wear' if g else ''}. {words.VIEWS['b1']}. {about} {look}",
                 [done["b1"], *(w.pic(x["role"]) for x in group)], sizes("b1"), seed + 5 + g, full=True,
             )  # fmt: skip
         done["b1"], _ = await true_face(w, done["b1"], known, identity)
-    # Head-and-shoulders pictures show the outermost piece on the upper body. They get its own shop picture, not only
-    # the dressed body, where it is small: from the body alone, the face pictures kept the top of the photos.
-    upper = [x for x in wear if x["layer"] in ("Top", "One-piece", "Outer")] if dressed else []
+    # Head-and-chest pictures show the outermost piece on the upper body. They get its own shop picture, not only the
+    # dressed body, where it is small: from the body alone, the face pictures kept the top of the photos. Without a
+    # chosen piece there, it is the plain white T-shirt, under an open jacket too.
+    upper = [x for x in wear if x["layer"] in ("Inner", "One-piece", "Top", "Outer")] if dressed else []
     top = max(upper, key=lambda x: words.WEAR[x["layer"]][0]) if upper else None
     top_pic = w.pic(top["role"]) if top else None
+    under = words.PLAIN_TOP if words.PLAIN_TOP in fill else ""
+    wears = (f"the {top['name']} of image 2" + (f" over {under}" if under else "")) if top else under
     keep = (
         "Only what is worn changes: the face, expression, hair, skin, pose, framing, light and background stay exactly "
         f"as in image 1. {words.VIEWS['f1']}. {about} {look}"
     )
-    # Shoes or trousers alone do not show in a face picture, so the front face stays as it is then.
-    if top:
+    if dressed:
         w.part(30, 32, "Dressing the front face")
+        refs = [done["f1"], top_pic, done["b1"]] if top_pic else [done["f1"], done["b1"]]
+        shows = (f"Image 2 is a {top['name']}. Image 3" if top else "Image 2") + " shows the same person as image 1 in "
         done["f1"], _ = await draw_person(
             w, "f1",
-            f"Image 2 is a {top['name']}. Image 3 shows the same person as image 1 in their new outfit. Dress the upper "
-            f"body in image 1 exactly as in image 3, with the {top['name']} of image 2: the same cut, neckline, collar, "
-            f"colour, pattern and fabric. Nothing of the old clothes stays. {keep}",
-            [done["f1"], top_pic, done["b1"]], known, identity, seed + 6, full=True,
+            f"{shows}their new outfit. Take off everything the person in image 1 wears on the upper body, and dress them "
+            f"exactly as in image {len(refs)}, in {wears}: the same cut, neckline, collar, colour, pattern and fabric. "
+            f"Nothing of the old clothes stays. {keep}",
+            refs, known, identity, seed + 6, full=True,
         )  # fmt: skip
     # Jewellery and accessories go onto the front face from their own shop pictures, two at a time: on the full body
     # they are too small to carry over. Every other face picture copies them from the front face.
@@ -303,6 +326,16 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
                 f"person: the same identity, face shape, hair, skin{kept}, framing, light and background as in image 1. "
                 f"{words.FACE}, facing the camera."
             )
+        elif dressed and key[0] in "fd" and key in source:
+            # A photo or an old card picture of this side still wears the old clothes. The dressed front face is the
+            # picture that is drawn on; the other one only shows how the head looks from this side.
+            refs = [lead, source[key]]
+            ask = (
+                "Image 1 shows the person and the clothes they wear now. Image 2 shows the same person from another "
+                "side: take from it only how the face, head and hair look from that side, never its clothes, jewellery "
+                f"or background. Show the person of image 1 from that side, wearing exactly the clothes of image 1. "
+                f"{words.VIEWS[key]}."
+            )
         elif key in source and key not in own:
             # A picture of this side exists already. It keeps details that the front does not show.
             refs = [source[key], *refs][:3]
@@ -323,9 +356,12 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
         if top_pic and key[0] in "fx" and len(refs) < 3:
             refs = [*refs, top_pic]
             ask += (
-                f" The person wears the {top['name']} of image {len(refs)}, exactly: the same cut, neckline, collar, "
-                "colour, pattern and fabric, not the top of any other image."
+                f" The person wears the {top['name']} of image {len(refs)}"
+                f"{f' over {under}' if under else ''}, exactly: the same cut, neckline, collar, colour, pattern and "
+                "fabric, not the top of any other image."
             )  # fmt: skip
+        elif under and key[0] in "fx":
+            ask += f" The person wears {under}, not the top of any other image."
         im, score = await draw_person(w, key, f"{ask} {about} {look}", refs, known, identity, seed + i + 1)
         done[key] = im
         if key in words.FACES and len(known):

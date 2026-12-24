@@ -87,6 +87,19 @@ def cover_top(p: dict) -> str:
     return COVER_TOPS["woman" if gender == "woman" else "other"]
 
 
+# What a character wears where no shop piece covers that part of the body. The clothes of the photos never stay.
+PLAIN_TOP = "a plain white short-sleeved crew-neck cotton T-shirt"
+PLAIN_BOTTOM = "black denim shorts"
+# Which parts of the body a shop piece covers. Inner wear that is chosen is what shows where nothing goes over it.
+COVERS_UPPER = ("Inner", "One-piece", "Top")
+COVERS_LOWER = ("Inner", "One-piece", "Bottom")
+
+
+def plain_fill(layers: set[str]) -> list[str]:
+    """The plain pieces a character wears because the chosen shop pieces leave that part of the body bare."""
+    return [x for x, cover in ((PLAIN_TOP, COVERS_UPPER), (PLAIN_BOTTOM, COVERS_LOWER)) if not layers & set(cover)]
+
+
 # The same, when the card wears clothes from the shop: only the turn and the build come from the photo.
 BODY_DRESSED = (
     "Image 1 shows this side of the body, from the neck down, perhaps without a head. Image 2 is the whole person in "
