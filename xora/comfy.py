@@ -202,15 +202,28 @@ class Comfy:
                     raise Failed(await self._why_stopped())
             finally:
                 self.busy = None
-            async with self.web.get(f"{self.base}/history/{pid}") as r:
-                outputs = (await r.json()).get(pid, {}).get("outputs", {})
-            got = {name: self._collect(outputs.get(node, {})) for name, node in flow.wanted.items()}
+            outputs = await self._outputs(pid)
+            got = {name: self._collect(outputs.get(node) or {}) for name, node in flow.wanted.items()}
             async with self.web.post(self.base + "/history", json={"clear": True}):
                 pass
             missing = [n for n, files in got.items() if not files]
             if missing:
                 raise Failed(f"ComfyUI made nothing for {', '.join(missing)}.")
             return got
+
+    async def _outputs(self, pid: str) -> dict:
+        """What the workflow made. ComfyUI says it is done a moment before its history holds the outputs, and in between
+        the entry may be missing or have none yet: a quick step, such as a cutout, lands right there. So it waits."""
+        assert self.web
+        outputs: object = None
+        for _ in range(150):
+            async with self.web.get(f"{self.base}/history/{pid}") as r:
+                entry = (await r.json()).get(pid) or {}
+            outputs, status = entry.get("outputs"), entry.get("status") or {}
+            if isinstance(outputs, dict) and (status.get("completed") or (not status and outputs)):
+                return outputs
+            await asyncio.sleep(0.1)
+        return outputs if isinstance(outputs, dict) else {}
 
     async def _why_stopped(self) -> str:
         """ComfyUI went away without an error of its own: its exit code says who stopped it."""
