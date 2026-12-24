@@ -52,6 +52,8 @@ bash start.sh
 
 The first installation downloads up to 350 GB. If it stops, start it again and it continues.
 
+Or set up only the server, and install the models from Xora: `bash install.sh none` brings the tools, Python and ComfyUI, without models. Start it, connect it in Xora, and use the boxes on the Engines screen: each box (pictures with Qwen, with Turbo, with FLUX.2 klein, videos with H3, with Wan, 3D, voices) lists the models it needs and the extras it can add, and installs them with one click. The models of one click download together, six files at a time, and each file is checked while the next ones already come. Files that two boxes share come once.
+
 To try Xora with less, name the models: `bash install.sh qwen angles light aura h3 real` needs about 130 GB. FLUX.2 klein is left out of a full installation for now, because Qwen-Image-Edit makes the stills. Add it later with `bash install.sh flux`. `bash install.sh --list` shows all names and sizes. You can add the others later, here or with **Install** on the Engines screen.
 
 ## 4. Connect Xora
@@ -207,6 +209,8 @@ bash install.sh qwen21              # about 17 GB
 XORA_QWEN=2.1 bash start.sh         # Qwen pictures now come from 2.1 Turbo
 ```
 
+Skip the install if you like: `XORA_QWEN=2.1 bash start.sh` installs Turbo by itself, in the background, when it is missing. Until it is there, Qwen pictures come from 2511. The start says which one draws, and so does the picture model in Xora.
+
 - Keep `qwen` installed: Xora still asks for it, and some pictures stay on it. The angle add-on and community LoRAs were made for Qwen-Image-Edit-2511, so a picture that needs them is drawn with 2511.
 - Start without `XORA_QWEN` to go back to 2511. Nothing else changes.
 - The Quality setting of a job does not change 2.1 Turbo: it always takes its 8 steps. The detail pass still follows Quality.
@@ -229,9 +233,9 @@ Put these in front of the command, for example `XORA_PORT=9000 bash start.sh`.
 | `XORA_BIG` | Folder for models and programs | `big` in this folder. If this folder is outside `/workspace` and that disk exists: `/workspace/xora` |
 | `XORA_RAM` | Memory folder for jobs | `/dev/shm/xora` |
 | `XORA_QUALITY` | `best`, or `fast` for drafts | `best` |
-| `XORA_QWEN` | `2.1` draws Qwen pictures with Qwen-Image-2.1 Turbo, if `qwen21` is installed | `2511` |
+| `XORA_QWEN` | `2.1` draws Qwen pictures with Qwen-Image-2.1 Turbo. When `qwen21` is missing, the server installs it in the background first | `2511` |
 | `XORA_INSTALL` | Engines the server installs by itself at start, in the background, separated by commas. It checks the free disk first. `trainer` means all three training kits. `none` installs nothing | `train-h3` (the training kit for MiniMax H3) |
-| `XORA_FETCH_AT_ONCE` | How many model files download at the same time. Lower it if the server's disk or line is slow | `4` |
+| `XORA_FETCH_AT_ONCE` | How many model files download at the same time, across all models of one install. Checking them runs beside it. Lower it if the server's disk or line is slow | `6` |
 | `XORA_KEEP_GB` | How much trained files may stay in memory between jobs, if you allow that in Xora | `4` |
 | `CIVITAI_TOKEN` | Your Civitai key, for community LoRAs that need one | none |
 

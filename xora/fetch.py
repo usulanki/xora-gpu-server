@@ -7,6 +7,7 @@ Used by install.sh and by the "Install" button in Xora:
     python -m xora.fetch all         everything this card can use
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -14,7 +15,7 @@ import shutil
 import sys
 import threading
 import time
-from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 from . import envs
@@ -27,7 +28,7 @@ os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 # huggingface_hub is first imported, so it is set here, before that.
 os.environ.setdefault("HF_XET_HIGH_PERFORMANCE", "1")
 # How many files come at the same time. Each one is checked as soon as it is there, while the others still arrive.
-AT_ONCE = max(1, int(os.environ.get("XORA_FETCH_AT_ONCE", "4") or 4))
+AT_ONCE = max(1, int(os.environ.get("XORA_FETCH_AT_ONCE", "6") or 6))
 
 LOUD = "--json" not in sys.argv
 
@@ -59,23 +60,39 @@ def gb(n: float) -> str:
     return f"{n / 1e9:.1f} GB"
 
 
-def get_file(file: File) -> None:
+class Damaged(Exception):
+    """A file arrived with another SHA-256 than the one Xora pinned."""
+
+
+def key(x: File | Repo) -> tuple[str, str]:
+    return (x.repo, getattr(x, "path", ""))
+
+
+def bytes_of(x: File | Repo) -> float:
+    return x.size if isinstance(x, File) else x.gb * 1e9
+
+
+def part_of(file: File) -> Path:
+    """Where a file of this repository arrives before it is checked."""
+    return BIG / "downloads" / file.repo.replace("/", "--")
+
+
+def download(file: File) -> Path:
     from huggingface_hub import hf_hub_download
 
-    if file.here():
-        return
     say(f"   {file.name}, {gb(file.size)}")
-    if shutil.disk_usage(MODELS).free < file.size + 2e9:
-        raise SystemExit(f"The disk is too full for {file.name}. It needs {gb(file.size + 2e9)} free.")
-    part = BIG / "downloads" / file.repo.replace("/", "--")
-    came = hf_hub_download(file.repo, file.path, revision=file.rev, local_dir=part, token=token())
+    return Path(hf_hub_download(file.repo, file.path, revision=file.rev, local_dir=part_of(file), token=token()))
+
+
+def check(file: File, came: Path) -> None:
+    """Runs on a checker of its own, so the download slot already takes the next file."""
     sha = hashlib.sha256()
     with open(came, "rb") as src:
         while piece := src.read(1 << 24):
             sha.update(piece)
     if sha.hexdigest() != file.sha256:
         os.remove(came)
-        raise SystemExit(f"{file.name} arrived damaged, or was changed since. Nothing was kept. Try again.")
+        raise Damaged(f"{file.name} arrived damaged, or was changed since. Nothing was kept. Try again.")
     file.full.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(came, file.full)
 
@@ -83,8 +100,6 @@ def get_file(file: File) -> None:
 def get_repo(repo: Repo) -> None:
     from huggingface_hub import snapshot_download
 
-    if repo.here():
-        return
     say(f"   {repo.repo}, about {repo.gb:.1f} GB")
     folder = snapshot_download(repo.repo, revision=repo.rev, allow_patterns=list(repo.only) or None, token=token())
     # The code of these models asks for the newest version. It gets this one.
@@ -95,65 +110,203 @@ def get_repo(repo: Repo) -> None:
     repo.mark.write_text(time.strftime("%Y-%m-%d"))
 
 
-def get(model: Model) -> bool:
-    """Downloads one model. Returns True when the files that need no token were used."""
+def closed(e: Exception) -> bool:
+    """True when Hugging Face wants a token, or the licence of the files was not accepted yet."""
     from huggingface_hub.errors import GatedRepoError, HfHubHTTPError
 
-    MODELS.mkdir(parents=True, exist_ok=True)
-    bytes_of = lambda x: x.size if isinstance(x, File) else x.gb * 1e9  # noqa: E731
+    status = getattr(getattr(e, "response", None), "status_code", None)
+    return isinstance(e, GatedRepoError) or (isinstance(e, HfHubHTTPError) and status in (401, 403))
 
-    def one(x) -> None:
-        try:
-            get_file(x) if isinstance(x, File) else get_repo(x)
-        except (GatedRepoError, HfHubHTTPError) as e:
-            status = getattr(getattr(e, "response", None), "status_code", None)
-            if isinstance(e, GatedRepoError) or status in (401, 403):
-                raise Closed(x.repo) from None
-            raise
 
-    def every(things: tuple) -> None:
-        missing = [x for x in things if not x.here()]
-        size = sum(bytes_of(x) for x in things) or 1
-        # Several files arrive at once, so the room for all of them is checked before the first one starts.
-        need = sum(bytes_of(x) for x in missing)
-        free = shutil.disk_usage(MODELS).free
+# A broken connection is tried again this often, for this one file. What arrived so far is kept and continued.
+TRIES = 4
+# Checkers read files that are on the disk already. Two keep up with many downloads.
+CHECKERS = 2
+
+
+class Fetch:
+    """Brings the files of several models at the same time: AT_ONCE files arrive together, each is checked on a
+    checker while the next one already comes, and the Python environments are built meanwhile. A file that two
+    models share comes once. Each model reports its own progress, and is ready as soon as all of its own parts are."""
+
+    def __init__(self, models: list[Model]):
+        self.models = models
+        self.pull = ThreadPoolExecutor(max_workers=AT_ONCE, thread_name_prefix="get")
+        self.checks = ThreadPoolExecutor(max_workers=CHECKERS, thread_name_prefix="check")
+        self.builds = ThreadPoolExecutor(max_workers=1, thread_name_prefix="env")
+        self.lock = threading.Lock()
+        self.futures: dict[tuple[str, str], Future] = {}
+        self.envs: dict[str, Future] = {}
+        self.parts: dict[str, list] = {}
+        self.landed: set[tuple[str, str]] = set()
+        self.moving: dict[tuple[str, str], File] = {}
+        self.shown: dict[str, int] = {}
+
+    # ---------- Starting ----------
+    def plan(self, m: Model) -> list:
+        """The files a model needs. Without a token, the free files of a closed model."""
+        return list(m.instead if m.instead and not token() else m.files)
+
+    def start(self, x: File | Repo) -> Future:
+        k = key(x)
+        with self.lock:
+            if k in self.futures:
+                return self.futures[k]
+            done: Future = Future()
+            self.futures[k] = done
+        if x.here():
+            self.land(k, done)
+        else:
+            self.pull.submit(self.bring, x, done)
+        return done
+
+    def land(self, k: tuple[str, str], done: Future) -> None:
+        with self.lock:
+            self.landed.add(k)
+            self.moving.pop(k, None)
+        done.set_result(None)
+        self.tell()
+
+    def bring(self, x: File | Repo, done: Future) -> None:
+        k = key(x)
+        for n in range(TRIES):
+            try:
+                if isinstance(x, Repo):
+                    get_repo(x)
+                    return self.land(k, done)
+                with self.lock:
+                    self.moving[k] = x
+                came = download(x)
+                break
+            except Exception as e:
+                if closed(e) or n == TRIES - 1:
+                    with self.lock:
+                        self.moving.pop(k, None)
+                    return done.set_exception(e)
+                say(f"   Connection trouble with {getattr(x, 'name', x.repo)}, trying again ({type(e).__name__})")
+                time.sleep(10 * (n + 1))
+
+        def checked(f: Future) -> None:
+            if f.exception() is None:
+                self.land(k, done)
+            else:
+                done.set_exception(f.exception())
+
+        self.checks.submit(check, x, came).add_done_callback(checked)
+
+    def env(self, name: str) -> Future:
+        with self.lock:
+            if name not in self.envs:
+                self.envs[name] = self.builds.submit(envs.make, name)
+            return self.envs[name]
+
+    # ---------- Progress ----------
+    def arrived(self, x: File | Repo) -> float:
+        """Bytes of a file that are here: all of it once it is checked, else what the download wrote so far."""
+        k = key(x)
+        if k in self.landed:
+            return bytes_of(x)
+        if k not in self.moving:
+            return 0
+        come = 0
+        for f in part_of(x).rglob("*.incomplete"):
+            with contextlib.suppress(OSError):
+                come += f.stat().st_size
+        # Files of one repository arrive in the same folder: each gets its share, and never more than its size.
+        with self.lock:
+            together = sum(1 for y in self.moving.values() if y.repo == x.repo) or 1
+        return min(come / together, bytes_of(x) * 0.99)
+
+    def tell(self) -> None:
+        for m in self.models:
+            things = self.parts.get(m.id)
+            if not things:
+                continue
+            total = sum(bytes_of(x) for x in things) or 1
+            p = min(99, int(sum(self.arrived(x) for x in things) / total * 100))
+            if self.shown.get(m.id) != p:
+                self.shown[m.id] = p
+                report(model=m.id, progress=p)
+
+    # ---------- Running ----------
+    def run(self) -> dict[str, str]:
+        """Installs every model. Gives back the ones that could not be installed, with the reason."""
+        MODELS.mkdir(parents=True, exist_ok=True)
+        for m in self.models:
+            self.parts[m.id] = self.plan(m)
+        missing = {key(x): x for things in self.parts.values() for x in things if not x.here()}
+        need, free = sum(map(bytes_of, missing.values())), shutil.disk_usage(MODELS).free
         if missing and free < need + 2e9:
-            raise SystemExit(f"The disk is too full for {model.name}. It needs {gb(need + 2e9)} free, and {gb(free)} are.")
-        done, lock = size - need, threading.Lock()
-        report(progress=round(done / size * 100))
-
-        def counted(x) -> None:
-            nonlocal done
-            one(x)
-            with lock:
-                done += bytes_of(x)
-                report(progress=round(done / size * 100))
-
+            raise SystemExit(f"The disk is too full for this. It needs {gb(need + 2e9)} free, and {gb(free)} are.")
+        if missing:
+            say(f"   {len(missing)} files, {gb(need)}, {AT_ONCE} at a time")
+        for m in self.models:
+            if m.env:
+                self.env(m.env)
         # The biggest first, so the last minutes are not one large file on its own.
-        with ThreadPoolExecutor(max_workers=AT_ONCE) as pool:
-            jobs = [pool.submit(counted, x) for x in sorted(missing, key=bytes_of, reverse=True)]
-            finished, _ = wait(jobs, return_when=FIRST_EXCEPTION)
-            broken = next((j for j in finished if j.exception() is not None), None)
-            if broken:
-                # Files that have not started yet are not started. Those on their way finish, so nothing is lost.
-                for j in jobs:
-                    j.cancel()
-                wait(jobs)
-                broken.result()
-        report(progress=100)
+        for x in sorted({key(x): x for t in self.parts.values() for x in t}.values(), key=bytes_of, reverse=True):
+            self.start(x)
+        ticking = threading.Event()
 
-    try:
-        every(model.files)
-        return False
-    except Closed as e:
-        if model.instead:
-            say(f"   {e} is closed without a token. Using the free files instead.")
-            every(model.instead)
-            return True
-        raise SystemExit(
-            f"{model.name} needs a Hugging Face token. Open {model.link}, accept the licence, "
-            "then start install.sh again with HF_TOKEN set."
-        ) from None
+        def tick() -> None:
+            while not ticking.wait(3):
+                self.tell()
+
+        threading.Thread(target=tick, daemon=True).start()
+        failed = {}
+        try:
+            for m in self.models:
+                why = self.finish(m)
+                if why:
+                    failed[m.id] = why
+                    say(f"\n{m.name}: {why}")
+                    report(model=m.id, error=why)
+                else:
+                    say(f"\n{m.name}: ready")
+                    report(model=m.id, progress=100, ready=True)
+        finally:
+            ticking.set()
+            for pool in (self.pull, self.checks, self.builds):
+                pool.shutdown(wait=True, cancel_futures=True)
+        return failed
+
+    def finish(self, m: Model) -> str:
+        """Waits for one model. Its parts were coming all along, together with those of the others."""
+        try:
+            try:
+                self.wait(self.parts[m.id])
+            except Exception as e:
+                if not closed(e):
+                    raise
+                if not m.instead or self.parts[m.id] == list(m.instead):
+                    return (
+                        f"It needs a Hugging Face token. Open {m.link}, accept the licence, "
+                        "then start install.sh again with HF_TOKEN set."
+                    )
+                say(f"   {m.name} is closed without a token. Using the free files instead.")
+                self.parts[m.id] = list(m.instead)
+                for x in m.instead:
+                    self.start(x)
+                self.wait(self.parts[m.id])
+            if m.env:
+                self.env(m.env).result()
+            return ""
+        except (Damaged, SystemExit) as e:
+            return str(e) or "It stopped."
+        except Exception as e:
+            return f"Stopped: {type(e).__name__}: {e}"[:300]
+
+    def wait(self, things: list) -> None:
+        for x in things:
+            self.start(x).result()
+
+
+def get(model: Model) -> bool:
+    """Downloads one model. Returns True when the files that need no token were used."""
+    failed = Fetch([model]).run()
+    if failed:
+        raise SystemExit(failed[model.id])
+    return bool(model.instead) and not token()
 
 
 def size(models: list[Model]) -> float:
@@ -200,34 +353,14 @@ def main() -> None:
     bad = [i for i in ids if i not in BY_ID]
     if bad:
         raise SystemExit(f"Unknown model: {', '.join(bad)}. Known: {', '.join(BY_ID)}")
-    failed = []
-    for i in ids:
-        m = BY_ID[i]
+    models = [BY_ID[i] for i in dict.fromkeys(ids)]
+    for m in models:
         say(f"\n{m.name}: {m.job}\n   {m.licence}, {COMMERCIAL[m.commercial]}" + (f"\n   {m.note}" if m.note else ""))
-        for n in range(4):
-            try:
-                if m.env:
-                    envs.make(m.env)
-                get(m)
-                say("   Ready")
-                break
-            except SystemExit as e:
-                if len(ids) == 1:
-                    raise
-                say(f"   {e}")
-                failed.append(m.name)
-                break
-            except Exception as e:  # A broken connection. What arrived so far is kept and continued.
-                if n == 3:
-                    say(f"   Stopped: {type(e).__name__}: {e}")
-                    failed.append(m.name)
-                    if len(ids) == 1:
-                        raise SystemExit(1) from None
-                else:
-                    say(f"   Connection trouble, trying again ({type(e).__name__})")
-                    time.sleep(10 * (n + 1))
+    say("")
+    failed = Fetch(models).run()
     if failed:
-        raise SystemExit(f"\nNot installed: {', '.join(failed)}. Start install.sh again to continue.")
+        names = ", ".join(BY_ID[i].name for i in failed)
+        raise SystemExit(f"\nNot installed: {names}. Start install.sh again to continue." if len(models) > 1 else 1)
 
 
 if __name__ == "__main__":

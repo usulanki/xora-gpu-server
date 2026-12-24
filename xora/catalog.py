@@ -325,6 +325,20 @@ def missing_gb(m: Model) -> float:
     return sum((x.size / 1e9 if isinstance(x, File) else x.gb) for x in things if not x.here())
 
 
+def parts(m: Model) -> list[dict]:
+    """The files of a model as this server would bring them, for the Engines screen: name, folder, size, here."""
+    import os
+
+    token = os.environ.get("HF_TOKEN") or (BIG / "hf" / "token").exists()
+    things = m.instead if m.instead and not token and not all(x.here() for x in m.files) else m.files
+    return [
+        {"name": x.name, "to": x.to, "gb": round(x.size / 1e9, 2), "here": x.here()}
+        if isinstance(x, File)
+        else {"name": x.repo, "to": "hf", "gb": round(x.gb, 2), "here": x.here()}
+        for x in things
+    ]
+
+
 def kit_for(video: str) -> str:
     """The training kit that trains for this video engine."""
     return "train-wan" if video == "wan" else "train-h3"

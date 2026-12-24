@@ -22,7 +22,7 @@ from . import catalog as c
 from .comfy import Comfy, Failed
 from .jobs import Jobs
 from .passes import Gate, code_of
-from .settings import COMFY, HOST, KEY, PORT, RAM, STATE, in_memory, python
+from .settings import COMFY, HOST, KEY, PORT, QWEN21, RAM, STATE, in_memory, python
 from .web import Door
 
 LEAST_RAM_GB = 16
@@ -116,11 +116,19 @@ def check(own: dict) -> None:
 def wanted() -> list[str]:
     """Engines this server installs by itself when it starts, in the background, while it already takes work.
     XORA_INSTALL lists them, separated by commas. Without it: the training kit for MiniMax H3, about 6 GB once H3 is
-    here. "trainer" means all three training kits. XORA_INSTALL=none installs nothing."""
+    here. "trainer" means all three training kits. XORA_INSTALL=none installs nothing.
+    XORA_QWEN=2.1 adds Qwen-Image-2.1 Turbo: without its files the server would keep drawing with 2511."""
     said = os.environ.get("XORA_INSTALL", "train-h3").strip()
+    turbo = ["qwen21"] if QWEN21 and not c.have("qwen21") else []
     if said.lower() in ("", "none", "no", "0"):
+        if turbo:
+            print(
+                "Careful: XORA_QWEN=2.1, but Qwen-Image-2.1 Turbo is not installed, and XORA_INSTALL=none installs "
+                "nothing. Qwen pictures come from 2511 until you run: bash install.sh qwen21", flush=True,
+            )  # fmt: skip
         return []
     ids = [k for x in said.split(",") if x.strip() for k in c.KITS.get(x.strip(), (x.strip(),))]
+    ids = turbo + [x for x in ids if x not in turbo]
     for x in ids:
         if x not in c.BY_ID:
             print(f"Careful: XORA_INSTALL names {x}, which is not an engine. Known: {', '.join(c.BY_ID)}", flush=True)
@@ -128,23 +136,32 @@ def wanted() -> list[str]:
 
 
 def install_wanted(door: Door) -> None:
+    if QWEN21:
+        print(
+            "Qwen pictures: Qwen-Image-2.1 Turbo." if c.have("qwen21")
+            else "Qwen pictures: 2511 for now. Qwen-Image-2.1 Turbo takes over once it is installed.", flush=True,
+        )  # fmt: skip
+    c.BIG.mkdir(parents=True, exist_ok=True)
+    free, going = shutil.disk_usage(c.BIG).free / 1e9, []
     for i in wanted():
         if c.have(i):
             continue
         m, need = c.BY_ID[i], c.missing_gb(c.BY_ID[i])
-        c.BIG.mkdir(parents=True, exist_ok=True)
-        free = shutil.disk_usage(c.BIG).free / 1e9
         if need + 10 > free:
             print(
                 f"Not installing {m.name}: it needs about {need:.0f} GB more and only {free:.0f} GB are free on the "
                 f"disk of {c.BIG}. Make room, or start with XORA_INSTALL=none to stop this message.", flush=True,
             )  # fmt: skip
             continue
-        door.install(i)
+        free -= need
+        going.append(i)
         print(
             f"Installing {m.name} in the background, about {need:.0f} GB. The server works meanwhile. "
             "Engines in Xora shows how far it is.", flush=True,
         )  # fmt: skip
+    if going:
+        # All of them together, so their files arrive at the same time.
+        door.install(going)
 
 
 async def serve() -> None:

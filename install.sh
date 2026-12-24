@@ -3,6 +3,8 @@
 #
 #   ./install.sh                    everything this card can use
 #   ./install.sh qwen aura h3       only these models (./install.sh --list shows all of them)
+#   ./install.sh none               only the server: tools, Python and ComfyUI. Models then come from Xora's Engines
+#                                   screen, with the Install buttons
 #   HF_TOKEN=hf_... ./install.sh    also the models that ask for a Hugging Face account
 #
 # Starting it again continues where it stopped.
@@ -54,6 +56,10 @@ elif [ ! -s "$XORA_BIG/hf/token" ]; then
 fi
 
 "$server/bin/python" -m xora.envs main
+if [ "${1:-}" = none ]; then
+  say "The server is set up, without models. Start it with ./start.sh, connect it in Xora, and install the models on the Engines screen."
+  exit 0
+fi
 models=("$@"); [ ${#models[@]} -gt 0 ] || models=(all)
 status=0
 "$server/bin/python" -m xora.fetch "${models[@]}" || status=$?

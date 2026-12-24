@@ -615,6 +615,41 @@ def test_each_training_kit_brings_only_what_its_engine_needs(monkeypatch):
     assert stills.env == h3.env == wan.env == "train", "one training program for all kits"
 
 
+def test_one_install_brings_several_models_together_and_shared_files_once(monkeypatch, tmp_path):
+    from xora import envs, fetch
+
+    sha = hashlib.sha256(b"x").hexdigest()
+    monkeypatch.setitem(catalog.PINS, "t/t", {"rev": "r", "files": {f"f{n}": [1, sha] for n in range(8)}})
+    monkeypatch.setattr(fetch, "MODELS", tmp_path)
+    monkeypatch.setattr(catalog, "MODELS", tmp_path)
+    monkeypatch.setattr(fetch, "part_of", lambda f: tmp_path / "in")
+    files = [catalog.File("t/t", f"f{n}", "unet") for n in range(8)]
+    a = catalog.Model("a", "A", "", "", "", "yes", tuple(files[:5]))
+    b = catalog.Model("b", "B", "", "", "", "yes", tuple(files[3:]), env="train")
+    asked, live, most = [], [0], [0]
+
+    def download(f):
+        asked.append(f.path)
+        live[0] += 1
+        most[0] = max(most[0], live[0])
+        time.sleep(0.2)
+        live[0] -= 1
+        (tmp_path / "in").mkdir(exist_ok=True)
+        (tmp_path / "in" / f.path).write_bytes(b"x")
+        return tmp_path / "in" / f.path
+
+    monkeypatch.setattr(fetch, "download", download)
+    monkeypatch.setattr(envs, "make", lambda env: None)
+    said = []
+    monkeypatch.setattr(fetch, "report", lambda **w: said.append(w))
+    assert fetch.Fetch([a, b]).run() == {}
+    assert sorted(asked) == [f"f{n}" for n in range(8)], "the shared files came once"
+    assert most[0] > 1, "files arrive at the same time"
+    assert all(f.here() for f in files) and {w["model"] for w in said if w.get("ready")} == {"a", "b"}
+    assert web.MODEL.match("/v1/models/h3,aura,train-h3")[1] == "h3,aura,train-h3"
+    assert not web.MODEL.match("/v1/models/h3,../x")
+
+
 def test_pack_keeps_the_numbers():
     a, b = (train.write({"x": {"dtype": "F32", "shape": [2], "data_offsets": [0, 8]}}, bytes(range(n, n + 8))) for n in (0, 8))
     high, low = train.unpack(train.pack(a, b))
