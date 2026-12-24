@@ -452,7 +452,9 @@ async def look(w: Work) -> None:
     style, tail = p["style"], f"{words.person(p)} {words.style(p['style'])} {words.CARD}"
     items = sorted(p["items"], key=lambda i: words.WEAR.get(i["layer"], (5, ""))[0])
     face, body = w.pic("f1"), w.pic("b1")
-    groups = [items[i : i + 2] for i in range(0, len(items), 2)] or [[]]
+    # Hair and makeup only: the clothes stay as they are, so there is nothing to dress.
+    hair, lips = [w.pic(r) for r in w.many("hair-")], p.get("lips")
+    groups = [items[i : i + 2] for i in range(0, len(items), 2)] or ([] if hair or lips else [[]])
     known = await think(EYES.learn, [array(face)]) if c.have("aura") else np.zeros((0, 512))
     identity = await think(EYES.identity, [array(face)]) if with_swap(style) else None
     for i, group in enumerate(groups):
@@ -467,6 +469,13 @@ async def look(w: Work) -> None:
             f"pose and framing, and everything they wear that was not mentioned. {tail}",
             [body, *(w.pic(x["role"]) for x in group)], BODY_SIZE, seed + i, full=True,
         )  # fmt: skip
+    styled = style_words(bool(hair), lips)
+    if styled:
+        w.part(45, 50, "Doing the hair and makeup")
+        body = await w.qwen(
+            f"{styled} The person keeps the same face, body, clothes, pose and framing, and the background stays as it is. "
+            f"{tail}", [body, *hair[:2]], BODY_SIZE, seed + 9, full=True,
+        )  # fmt: skip
     body, _ = await true_face(w, body, known, identity)
     w.give("b1", body)
     for i, key in enumerate(("b2", "b3", "b4", "b5")):
@@ -474,7 +483,7 @@ async def look(w: Work) -> None:
         side = [w.pic(key)] if key in w.files else []
         first = (
             "Image 1 shows a person from this side. Image 2 shows the same person in a new outfit. Dress the person in "
-            "image 1 in exactly the outfit of image 2, seen from this side."
+            f"image 1 in exactly the outfit of image 2, seen from this side.{' Give them the hair and makeup of image 2 too.' if styled else ''}"
             if side
             else "Show the person in image 1 again in exactly the same outfit."
         )
@@ -482,11 +491,55 @@ async def look(w: Work) -> None:
     w.part(85, 99, "Making the portrait of this look")
     portrait, _ = await draw_person(
         w, "f1",
-        "A portrait of the person in image 1 from the waist up, wearing exactly the outfit of image 2, relaxed, looking "
+        f"A portrait of the person in image 1 from the waist up, wearing exactly the outfit of image 2{', with the hair and makeup of image 2' if styled else ''}, relaxed, looking "
         f"into the camera. A softly blurred, simple background. {words.person(p)} {words.style(style)} No text.",
         [face, body], known, identity, seed + 30, full=True,
     )  # fmt: skip
     w.give("portrait", pics.fit(portrait, *PORTRAIT_SIZE, top=True))
+
+
+def style_words(hair: bool, lips: dict | None) -> str:
+    """What the hair and makeup pass asks for. Image 2 is the hair style from the front, image 3 from the side."""
+    said = []
+    if hair:
+        said.append(
+            "Give the person in image 1 exactly the hair style of image 2, which image 3 shows from the side: the same cut, "
+            "length, colour, parting, volume and texture, falling naturally."
+        )
+    if lips:
+        said.append(f"Their lips wear {lips['name'].lower()} lipstick, colour {lips['hex']}, evenly and neatly applied.")
+    return " ".join(said)
+
+
+HAIR_SIZE = (1024, 1024)
+HAIR_SIDES = {"h1": "from the front", "h2": "from the left side, in profile", "h3": "from the right side, in profile", "h4": "from behind"}
+
+
+async def hair(w: Work) -> None:
+    """A hair style from photos, on a plain mannequin head, from four sides: front, left, right and back."""
+    p, seed = w.params, seed_of(w)
+    photos = [w.pic(r) for r in w.many("photo-")][:3]
+    if not photos:
+        raise Failed("A hair style needs at least one photo.")
+    look = (
+        "A studio photo of a smooth, featureless light grey mannequin head and neck wearing this hair style. Plain light "
+        "grey background, soft even light, true colours, real hair texture, no text."
+    )
+    note = f" {p['note'].strip()}" if p.get("note", "").strip() else ""
+    w.part(0, 30, "Making the hair style from the front")
+    front = await w.qwen(
+        f"Take the hair style from the photo{'s' if len(photos) > 1 else ''} and show it on a mannequin head, seen from the "
+        f"front. Copy its cut, length, colour, parting, volume and texture exactly.{note} {look}",
+        photos, HAIR_SIZE, seed, full=True,
+    )  # fmt: skip
+    w.give("h1", front)
+    for i, key in enumerate(("h2", "h3", "h4")):
+        w.part(30 + 23 * i, 53 + 23 * i, f"The hair style {HAIR_SIDES[key]}")
+        w.give(key, await w.qwen(
+            f"Show the same mannequin head and hair style as image 1, seen {HAIR_SIDES[key]}. Image 2 is the real hair "
+            f"style: keep its cut, length, colour and texture exactly. {look}",
+            [front, photos[0]], HAIR_SIZE, seed + i + 1, full=True,
+        ))  # fmt: skip
 
 
 async def figure(w: Work) -> None:
@@ -1354,7 +1407,7 @@ async def script(w: Work) -> None:
 
 
 KINDS: dict[str, Callable[[Work], Awaitable[None]]] = {
-    "cards": cards, "edit": edit, "figure": figure, "look": look, "item": item, "views": views, "set3d": set3d,
+    "cards": cards, "edit": edit, "figure": figure, "look": look, "item": item, "hair": hair, "views": views, "set3d": set3d,
     "train": train.run, "speak": speak, "still": still, "video": video, "lips": lips, "check": check, "repair": repair,
     "image": image, "clip": clip, "sort": sort, "script": script,
 }  # fmt: skip

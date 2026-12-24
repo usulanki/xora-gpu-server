@@ -312,6 +312,12 @@ async def test_people(pc: Pc):
         "b5.webp",
         "portrait.webp",
     }
+    # A hair style from four sides, then a look with only hair and lipstick: the clothes stay, the pictures are new.
+    hair = (await pc.do("hair", "qwen", {"name": "Waves", "note": "dark"}, {"photo-0": picture(400, 400, "#5a3a22")}))[0]
+    assert set(hair) == {"h1.webp", "h2.webp", "h3.webp", "h4.webp"} and pics.opened(hair["h1.webp"]).size == (1024, 1024)
+    styled = {**look, "items": [], "lips": {"name": "Classic red", "hex": "#c4161c"}}
+    files = {"f1": face, "b1": body, **{f"hair-{i}": hair[f"h{i + 1}.webp"] for i in range(4)}}
+    assert "portrait.webp" in (await pc.do("look", "qwen", styled, files))[0]
     glb = (await pc.do("figure", "trellis", {"cm": 166}, {"b1": body, "f1": face}))[0]["figure.glb"]
     table = json.loads(glb[20 : 20 + int.from_bytes(glb[12:16], "little")])
     # The test box is 2 high and stands around 0, so it is scaled by 0.83 and lifted onto the floor.
