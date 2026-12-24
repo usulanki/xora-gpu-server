@@ -530,9 +530,14 @@ async def hair(w: Work) -> None:
     photos = [w.pic(r) for r in w.many("photo-")][:3]
     if not photos:
         raise Failed("A hair style needs at least one photo.")
+    # The mannequin is a woman's or a man's, as the style is made for: the same cut sits differently on each.
+    head = {
+        "Woman": "a woman's mannequin head and neck, with soft feminine features",
+        "Man": "a man's mannequin head and neck, with a masculine jaw and brow",
+    }.get(p.get("gender", ""), "a mannequin head and neck")
     look = (
-        "A studio photo of a smooth, featureless light grey mannequin head and neck wearing this hair style. Plain light "
-        "grey background, soft even light, true colours, real hair texture, no text."
+        f"A studio photo of {head}, smooth, featureless and light grey, wearing this hair style. Plain light grey "
+        "background, soft even light, true colours, real hair texture, no text."
     )
     note = f" {p['note'].strip()}" if p.get("note", "").strip() else ""
     w.part(0, 30, "Making the hair style from the front")
