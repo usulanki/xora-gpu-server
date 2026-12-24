@@ -77,6 +77,8 @@ class Flow:
 
 
 Tell = Callable[[float], None]
+# Said when the graphics card is full. Only this error gets one more try, after everything is unloaded.
+GPU_FULL = "The graphics memory of this server is too small for this step."
 
 
 class Comfy:
@@ -157,11 +159,32 @@ class Comfy:
         try:
             return await self._run(flow, tell)
         except Failed as e:
-            if "memory" not in str(e).lower():
+            # Only a full graphics card gets one more chance, and only while ComfyUI still runs. A ComfyUI that was
+            # stopped (for lack of RAM, say) is started again by the next step, not retried on here.
+            if not str(e).startswith(GPU_FULL) or not self.running():
                 raise
-            # The graphics memory was full. Everything is unloaded and the step gets one more chance.
             await self.free()
-            return await self._run(flow, tell)
+            try:
+                return await self._run(flow, tell)
+            except aiohttp.ClientError:
+                raise Failed(await self._gone()) from None
+        except aiohttp.ClientError:
+            # ComfyUI stopped answering in the middle of the work: it was stopped, or it crashed.
+            raise Failed(await self._gone()) from None
+
+    def running(self) -> bool:
+        return bool(self.process) and self.process.returncode is None  # type: ignore[union-attr]
+
+    async def _gone(self) -> str:
+        """Why ComfyUI could not be reached: it stopped, and its exit code says why. Started again by the next step."""
+        if self.process and self.process.returncode is None:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.process.wait(), 5)
+        if not self.process:
+            return "ComfyUI is not running. Try again; if it keeps happening, restart the server."
+        if not self.running():
+            return await self._why_stopped()
+        return "ComfyUI did not answer. Try again; if it keeps happening, restart the server."
 
     async def _run(self, flow: Flow, tell: Tell) -> dict[str, list[bytes]]:
         assert self.web
@@ -196,7 +219,7 @@ class Comfy:
                     elif kind == "execution_error":
                         text = f"{d.get('exception_type', '')} {d.get('exception_message', '')}"
                         if "OutOfMemory" in text or "out of memory" in text.lower():
-                            raise Failed("The graphics memory of this server is too small for this step.")
+                            raise Failed(GPU_FULL)
                         raise Failed(f"{d.get('node_type', 'A step')} failed: {d.get('exception_message', '').strip()}")
                 else:
                     raise Failed(await self._why_stopped())

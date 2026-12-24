@@ -44,6 +44,16 @@ WIPE_AFTER_S = 3600
 RAM = Path(os.environ.get("XORA_RAM", "/dev/shm/xora"))
 
 
+# Below this much memory (GB) models are unloaded between jobs that use different ones, and before a video's
+# detail pass. Keeping them loaded saves minutes on big machines but makes small ones run out of memory.
+ROOMY_GB = 64
+
+
+def small(ram_gb: float) -> bool:
+    """True on a machine with too little memory to keep the models of one job while the next loads its own."""
+    return 0 < ram_gb < ROOMY_GB
+
+
 def python(env: str) -> Path:
     """The Python of one of the separate environments that install.sh makes."""
     folder = ENVS / env

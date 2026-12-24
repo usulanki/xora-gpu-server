@@ -14,7 +14,7 @@ from . import catalog as c
 from . import community, flows, helpers, pics, train, words
 from .comfy import Comfy, Failed, Flow, put
 from .faces import EYES, SAME, array
-from .settings import BEST, QWEN21
+from .settings import BEST, QWEN21, small
 
 FACE_SIZE, BODY_SIZE, PORTRAIT_SIZE, VIEW_SIZE = (960, 1152), (800, 1520), (912, 1136), (1280, 720)
 # The size a view of a place is kept at: it fills the screen.
@@ -45,6 +45,7 @@ class Work:
     high: float = 100
     laid: int = 0
     picked: tuple[list[tuple[str, float]], str] | None = None  # The community LoRAs asked for, and their words.
+    ram: float = 0  # GB of memory on this machine; 0 when unknown.
 
     # ---------- Files ----------
     def pic(self, role: str) -> Image.Image:
@@ -1070,6 +1071,8 @@ CHUNK, SHARED = 81, 5
 async def sharpen(w: Work, video: bytes, width: int, height: int, fps: float, low: float, high: float) -> bytes:
     """Adds real detail to a video, piece by piece so that long shots fit into memory."""
     parts = await pics.split(video, CHUNK, SHARED)
+    if small(w.ram) and w.comfy.running():
+        await w.comfy.free()  # The video model still fills the memory a small machine needs for this pass.
     done = []
     for i, part in enumerate(parts):
         span = (high - low) / len(parts)

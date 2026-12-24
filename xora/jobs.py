@@ -5,7 +5,6 @@ import contextlib
 import gc
 import hashlib
 import mimetypes
-import os
 import shutil
 import time
 import traceback
@@ -19,7 +18,10 @@ from .comfy import Comfy, Failed
 from .faces import EYES
 from .kinds import KINDS, Work
 from .passes import No
-from .settings import KEEP_GB, RAM, WIPE_AFTER_S
+from .settings import KEEP_GB, RAM, WIPE_AFTER_S, small
+
+# The folder of Xora's own code. A data folder that is also named xora, such as /workspace/xora, is not it.
+HERE = Path(__file__).resolve().parent
 
 KEEP_BYTES = int(KEEP_GB * 1e9)
 TYPES = {
@@ -95,8 +97,9 @@ def checked(spec: object) -> dict:
 
 
 class Jobs:
-    def __init__(self, comfy: Comfy, vram: int):
-        self.comfy, self.vram = comfy, vram
+    def __init__(self, comfy: Comfy, vram: int, ram: int = 0):
+        self.comfy, self.vram, self.ram = comfy, vram, ram
+        self.last = ""  # The model of the job before, so a small server can unload it when the next needs another.
         self.all: dict[str, Job] = {}
         self.kept: OrderedDict[str, bytes] = OrderedDict()
         self.waiting: asyncio.Queue[Job] = asyncio.Queue()
@@ -150,7 +153,11 @@ class Jobs:
                 if data is None:
                     raise Failed("Some files of this job are no longer here. Send it again.")
                 files[f["role"]] = data
-            w = Work(kind, job.spec["model"], job.spec["params"], files, self.comfy, self.vram, say)
+            model = job.spec["model"]
+            if small(self.ram) and self.last and model != self.last and self.comfy.running():
+                await self.comfy.free()  # Below 64 GB the models of the job before leave too little room.
+            self.last = model
+            w = Work(kind, model, job.spec["params"], files, self.comfy, self.vram, say, ram=self.ram)
             await KINDS[kind](w)
             if job.gone:
                 return
@@ -177,7 +184,7 @@ class Jobs:
             # The place in the code goes to Xora too, so a fault can be found from the app. It holds nothing of the job.
             # The last line of Xora's own code that led there is named too: the fault may lie inside a library.
             frames = traceback.extract_tb(e.__traceback__)
-            ours = next((f for f in reversed(frames) if f"{os.sep}xora{os.sep}" in f.filename), at)
+            ours = next((f for f in reversed(frames) if Path(f.filename).resolve().parent == HERE), at)
             place = f"{Path(at.filename).name}:{at.lineno}"
             if ours is not at:
                 place += f", from {Path(ours.filename).name}:{ours.lineno}"

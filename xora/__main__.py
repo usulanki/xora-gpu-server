@@ -198,7 +198,7 @@ async def serve() -> None:
             stop(str(e))
         raise
     try:
-        jobs = Jobs(comfy, own["vram"])
+        jobs = Jobs(comfy, own["vram"], own["ram"])
         jobs.open()
         door = Door(Gate(KEY.read_text(), code), jobs, own)
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
