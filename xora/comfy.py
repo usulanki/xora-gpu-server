@@ -218,10 +218,12 @@ class Comfy:
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self.process.wait(), 10)
         code, tail = self.process.returncode, " ".join(self.last[-3:])
-        if code in (-9, 137):
+        if code in (-9, 137, -15, 143):
+            # Killed (-9) or asked to end (-15) from outside, while Xora itself kept running: on a rented machine that
+            # is its memory guard taking the biggest program away when the RAM runs out.
             return (
-                "ComfyUI was stopped by the system: the server ran out of memory (RAM, not the graphics card). "
-                "Pick a server with more RAM, or make a shorter or smaller video. " + tail
+                f"ComfyUI was stopped from outside (code {code}), most likely because the server ran out of memory "
+                "(RAM, not the graphics card). Pick a server with more RAM, or make a shorter or smaller video. " + tail
             )
         if code in (-11, 139):
             return "ComfyUI crashed (code 139). " + tail
