@@ -1146,7 +1146,9 @@ async def video_h3(w: Work, p: dict, seed: int, sec: float, real: bool, top: flo
     # before, and is handed over as soon as it is made, so Xora shows the video while the rest is still coming.
     parts = h3_parts(p, prompt, sec)
     n, sound, made = len(parts), bool(p["sound"]), []
-    frame, last = pics.fit(w.pic("first"), *size), None
+    # Without a keyframe the first part starts from the reference pictures and the words alone.
+    frame = pics.fit(w.pic("first"), *size) if "first" in w.files else None
+    last = None
     if "last" in w.files:
         last = w.lay(pics.fit(w.pic("last"), *size))
     shown = [w.lay(s) for s in sheets]
@@ -1154,7 +1156,8 @@ async def video_h3(w: Work, p: dict, seed: int, sec: float, real: bool, top: flo
         w.part(top * i / n, top * (i + 1) / n, f"Making the video{f', part {i + 1} of {n}' if n > 1 else ''}")
         words = lead + "\n".join([said, *more])
         flow = flows.h3(
-            words, *size, long, seed + i, w.lay(frame), last if i == n - 1 else None, shown, voices, loras, sound,
+            words, *size, long, seed + i, w.lay(frame) if frame else None, last if i == n - 1 else None, shown,
+            voices, loras, sound,
             fast, end=i < n - 1,
         )  # fmt: skip
         got = await w.run(flow)
