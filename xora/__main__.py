@@ -6,6 +6,7 @@ import datetime
 import os
 import shutil
 import signal
+import socket
 import ssl
 import subprocess
 import sys
@@ -88,6 +89,20 @@ def stop(why: str) -> None:
     raise SystemExit(f"\nXora cannot start: {why}\n")
 
 
+def port_free() -> None:
+    """A Xora server that still runs holds the port. Found before ComfyUI starts, so nothing is left behind."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind((HOST, PORT))
+        except OSError:
+            stop(
+                f"port {PORT} is in use, most likely by a Xora server that is still running. Stop it first:\n"
+                "  pkill -f 'python -m xora'\n"
+                "and start again. Or start this one on another port with XORA_PORT=8444."
+            )
+
+
 def check(own: dict) -> None:
     """Better no server than one that writes your pictures to a disk, or lets strangers in."""
     if not KEY.exists():
@@ -167,6 +182,7 @@ def install_wanted(door: Door) -> None:
 async def serve() -> None:
     own = machine()
     check(own)
+    port_free()
     cert, key, der = certificate()
     code = code_of(der)
     comfy = Comfy()
@@ -181,16 +197,22 @@ async def serve() -> None:
         if isinstance(e, Failed):
             stop(str(e))
         raise
-    jobs = Jobs(comfy, own["vram"])
-    jobs.open()
-    door = Door(Gate(KEY.read_text(), code), jobs, own)
-    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.minimum_version = ssl.TLSVersion.TLSv1_2
-    tls.load_cert_chain(cert, key)
-    # No access log: it would hold the addresses of the people who use this server.
-    runner = web.AppRunner(door.app(), access_log=None, keepalive_timeout=75)
-    await runner.setup()
-    await web.TCPSite(runner, HOST, PORT, ssl_context=tls).start()
+    try:
+        jobs = Jobs(comfy, own["vram"])
+        jobs.open()
+        door = Door(Gate(KEY.read_text(), code), jobs, own)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.minimum_version = ssl.TLSVersion.TLSv1_2
+        tls.load_cert_chain(cert, key)
+        # No access log: it would hold the addresses of the people who use this server.
+        runner = web.AppRunner(door.app(), access_log=None, keepalive_timeout=75)
+        await runner.setup()
+        await web.TCPSite(runner, HOST, PORT, ssl_context=tls).start()
+    except BaseException:
+        # A server that cannot open its door leaves no ComfyUI behind, holding the memory and the card.
+        await comfy.stop()
+        shutil.rmtree(RAM, ignore_errors=True)
+        raise
 
     ready = [m.terms() for m in c.ALL if c.have(m.id)]
     marked = [t["name"] for t in ready if t["commercial"] == "no"]

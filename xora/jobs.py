@@ -5,6 +5,7 @@ import contextlib
 import gc
 import hashlib
 import mimetypes
+import os
 import shutil
 import time
 import traceback
@@ -173,7 +174,14 @@ class Jobs:
             at = traceback.extract_tb(e.__traceback__)[-1]
             word = f"failed: {type(e).__name__} at {Path(at.filename).name}:{at.lineno}"
             job.state = "failed"
-            job.error = f"The server stumbled in this step ({type(e).__name__}). Try again, or restart the server."
+            # The place in the code goes to Xora too, so a fault can be found from the app. It holds nothing of the job.
+            # The last line of Xora's own code that led there is named too: the fault may lie inside a library.
+            frames = traceback.extract_tb(e.__traceback__)
+            ours = next((f for f in reversed(frames) if f"{os.sep}xora{os.sep}" in f.filename), at)
+            place = f"{Path(at.filename).name}:{at.lineno}"
+            if ours is not at:
+                place += f", from {Path(ours.filename).name}:{ours.lineno}"
+            job.error = f"The server stumbled in this step ({type(e).__name__} at {place}). Try again, or restart the server."
         finally:
             files = w = None  # Nothing of the job stays behind in this function.
             await self._clean()
