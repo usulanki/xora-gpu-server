@@ -241,6 +241,8 @@ class Comfy:
         if code in (-11, 139):
             return "ComfyUI crashed (code 139). " + tail
         return f"ComfyUI stopped in the middle of the work (code {code}). " + tail
+
+    def _collect(self, output: dict) -> list[bytes]:
         files = []
         for value in output.values():
             for x in value if isinstance(value, list) else []:
