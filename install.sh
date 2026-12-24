@@ -23,7 +23,7 @@ if [ -z "${XORA_BIG:-}" ]; then
 fi
 export XORA_BIG
 export UV_CACHE_DIR="$XORA_BIG/uv/cache" UV_PYTHON_INSTALL_DIR="$XORA_BIG/uv/python"
-mkdir -p "$XORA_BIG/bin" "$XORA_BIG/hf"
+mkdir -p "$XORA_BIG/bin" "$XORA_BIG/hf" "$XORA_BIG/models"
 
 missing=()
 for tool in git curl ffmpeg; do command -v "$tool" >/dev/null || missing+=("$tool"); done

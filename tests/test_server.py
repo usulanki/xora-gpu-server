@@ -396,6 +396,8 @@ async def test_video(pc: Pc):
         "passes": 2,
         "sec": 3,
         "loras": [{"role": "lora-maya", "name": "xora_maya", "weight": 1}],
+        # A video with moments: each pass hears only its own.
+        "prompts": ["Part 1 of 2. Moment 1, 0 to 1.5 s: close-up on xora_maya.", "Part 2 of 2. Moment 2, 0 to 1.5 s: wide."],
     }
     got, _ = await pc.do("video", "wan", wan, {"first": picture(320, 192), "last": picture(320, 192), "lora-maya": pair})
     same(await facts(got["take.mp4"]), 3)
@@ -421,6 +423,15 @@ async def test_talking(pc: Pc):
     MISSING.add("detail")
     lips = {"lines": [{"role": "line-0", "name": "Maya", "sec": 1}, {"role": "line-1", "name": "Arjun", "sec": 1}]}
     got, _ = await pc.do("lips", "talk", lips, {"take": await movie(3), "line-0": said, "line-1": sound(1)})
+    same(await facts(got["take.mp4"]), 3)
+    # Lines of moments start at their second. A speaker out of the picture is heard, but moves no mouth.
+    timed = {
+        "lines": [
+            {"role": "line-0", "name": "Arjun", "sec": 1, "at": 0, "show": False},
+            {"role": "line-1", "name": "Maya", "sec": 1, "at": 1.5},
+        ]
+    }
+    got, _ = await pc.do("lips", "talk", timed, {"take": await movie(3), "line-0": sound(1), "line-1": said})
     same(await facts(got["take.mp4"]), 3)
 
 

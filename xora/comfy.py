@@ -92,6 +92,8 @@ class Comfy:
     async def start(self) -> None:
         for d in ("in", "out", "temp", "user", "loras"):
             (RAM / d).mkdir(parents=True, exist_ok=True)
+        # A server set up without models (install.sh none) has no models folder yet, and ComfyUI wants one.
+        MODELS.mkdir(parents=True, exist_ok=True)
         # Your trained files are read from memory, next to the public add-ons on the disk.
         paths = RAM / "paths.yaml"
         paths.write_text(json.dumps({"xora": {"base_path": str(RAM), "loras": "loras"}}))

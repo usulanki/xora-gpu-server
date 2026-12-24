@@ -123,8 +123,8 @@ def wanted() -> list[str]:
     if said.lower() in ("", "none", "no", "0"):
         if turbo:
             print(
-                "Careful: XORA_QWEN=2.1, but Qwen-Image-2.1 Turbo is not installed, and XORA_INSTALL=none installs "
-                "nothing. Qwen pictures come from 2511 until you run: bash install.sh qwen21", flush=True,
+                "Qwen-Image-2.1 Turbo is not installed yet, so Qwen pictures come from 2511. Install it on the "
+                "Engines screen in Xora (Pictures with Qwen, add-ons), and it takes over by itself.", flush=True,
             )  # fmt: skip
         return []
     ids = [k for x in said.split(",") if x.strip() for k in c.KITS.get(x.strip(), (x.strip(),))]

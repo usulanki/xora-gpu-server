@@ -531,12 +531,12 @@ async def views(w: Work) -> None:
         w.part(0, 6, f"Making the first view at {p['tod'].lower()}")
         keep = "Nothing else changes: the same place, buildings, objects, camera and framing, no people added."
         lead = await w.qwen(f"Change the time of day in image 1 to {tod}. {keep}", [before[lead_key]], size, seed, full=True)
-        w.give(lead_key, lead)
+        w.give(lead_key, await sharp_view(w, lead, seed))
         rest = [k for k in keys if k in before and k != lead_key]
         for i, k in enumerate(rest):
             w.part(6 + 93 * i / len(rest), 6 + 93 * (i + 1) / len(rest), f"View {i + 2} of {len(rest) + 1}")
             ask = f"Give image 1 the time of day, sky, light and colours of image 2: {tod}. {keep}"
-            w.give(k, await w.qwen(ask, [before[k], lead], size, seed + i + 1))
+            w.give(k, await sharp_view(w, await w.qwen(ask, [before[k], lead], size, seed + i + 1), seed + i + 1))
         return
     shots: list[Image.Image] = []
     w.part(0, 3, "Reading your photos")
@@ -556,7 +556,7 @@ async def views(w: Work) -> None:
     todo = [k for k in keys if k != main]
     if main in keys:
         # The main view is the photo itself.
-        w.give(main, first)
+        w.give(main, await sharp_view(w, first, seed))
     for i, k in enumerate(todo):
         w.part(8 + 91 * i / len(todo), 8 + 91 * (i + 1) / len(todo), f"Camera position {i + 2} of {len(todo) + 1}")
         refs, ask = [first], words.view(k)
@@ -564,7 +564,15 @@ async def views(w: Work) -> None:
             # The far sides are not in the first photo. Another photo of the place helps the model not to invent them.
             refs.append(pics.fit(shots[1 + (int(k[1]) - 2) % (len(shots) - 1)], *size))
             ask += ". Image 2 shows another part of the same place"
-        w.give(k, await w.qwen(ask, refs, size, seed, angle=True))
+        w.give(k, await sharp_view(w, await w.qwen(ask, refs, size, seed, angle=True), seed + i + 1))
+
+
+async def sharp_view(w: Work, im: Image.Image, seed: int) -> Image.Image:
+    """The fine-detail pass, when the server has it. A view fills the screen, and the angle add-on draws it in 4 steps,
+    so without it the view looks soft. It comes back 1.5 times as large."""
+    if not c.have("detail"):
+        return im
+    return await w.draw(flows.detail_picture(w.lay(im), *pics.snap(im.width * 1.5, im.height * 1.5), seed))
 
 
 async def set3d(w: Work) -> None:
@@ -1060,11 +1068,14 @@ async def video_wan(w: Work, p: dict, seed: int, sec: float, top: float, fast: b
         names = (put(f"mine-{i}-high.safetensors", high, "loras"), put(f"mine-{i}-low.safetensors", low, "loras"))
         loras.append((*names, float(x["weight"])))
     passes = max(1, int(p["passes"]))
+    # A video with moments brings one prompt for each pass, so each part hears only its own moments.
+    prompts = [str(x) for x in p.get("prompts") or []]
     parts, frame = [], pics.fit(w.pic("first"), *size)
     for i in range(passes):
         w.part(top * i / passes, top * (i + 1) / passes, f"Making the video{f', part {i + 1} of {passes}' if passes > 1 else ''}")
         end = w.lay(pics.fit(w.pic("last"), *size)) if "last" in w.files and i == passes - 1 else None
-        flow = flows.wan(p["prompt"], *size, sec / passes, seed + i, w.lay(frame), end, loras, big, fast)
+        said = prompts[i] if i < len(prompts) else p["prompt"]
+        flow = flows.wan(said, *size, sec / passes, seed + i, w.lay(frame), end, loras, big, fast)
         got = await w.run(flow)
         parts.append(await pics.at_size(got["out"][0], *size, 24))
         frame = pics.rgb(got["end"][0])
@@ -1081,12 +1092,15 @@ async def lips(w: Work) -> None:
     frames = max(5, math.ceil(sec * 25))
     w.part(0, 4, "Preparing the voices")
     small = await pics.at_size(take, *size, 25)
-    names = list(dict.fromkeys(x["name"] for x in lines))
+    # A speaker who is not in the picture moves no mouth: their line is only heard.
+    shown = [x for x in lines if x.get("show", True)]
+    names = list(dict.fromkeys(x["name"] for x in shown))
     boxes = await speakers(w, small, names) if len(names) == 2 else []
     who = {n: i for i, n in enumerate(names)} if boxes else dict.fromkeys(names, 0)
     sounds, together = await pics.tracks(
-        [(who[x["name"]], w.files[x["role"]]) for x in lines], frames / 25, 2 if boxes else 1
-    )
+        [(who[x["name"]] if x.get("show", True) else -1, w.files[x["role"]], x.get("at")) for x in lines],
+        frames / 25, 2 if boxes else 1,
+    )  # fmt: skip
     masks = []
     for x0, x1 in boxes:
         m = Image.new("L", size, 0)

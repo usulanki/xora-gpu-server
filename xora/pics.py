@@ -370,20 +370,28 @@ def cut_words(words: str, share: float) -> str:
 LEAD = 0.3  # Seconds before the first word.
 
 
-async def tracks(lines: list[tuple[int, bytes]], sec: float, speakers: int) -> tuple[list[bytes], bytes]:
-    """One sound track per speaker, as long as the video, silent while the others speak. And all of them together."""
+async def tracks(
+    lines: list[tuple[int, bytes, float | None]], sec: float, speakers: int
+) -> tuple[list[bytes], bytes]:
+    """One sound track per speaker, as long as the video, silent while the others speak. And all of them together.
+    A line with a start second begins there, the others follow each other. A speaker of -1 is only in the mix."""
     with Room() as r:
         names: list[str] = []
         at, chain = LEAD, ""
         mine: dict[int, list[int]] = {i: [] for i in range(speakers)}
-        for i, (who, data) in enumerate(lines):
+        for i, (who, data, start) in enumerate(lines):
             (r / f"l{i}").write_bytes(data)
             names += ["-i", f"l{i}"]
+            if start is not None:
+                at = float(start) + LEAD
             chain += (
                 f"[{i}:a]aresample=48000,aformat=channel_layouts=mono,adelay={round(at * 1000)}:all=1,"
                 f"asplit[a{i}][b{i}];"
             )
-            mine[who].append(i)
+            if who >= 0:
+                mine[who].append(i)
+            else:
+                chain += f"[a{i}]anullsink;"
             at += (await probe(r / f"l{i}"))["sec"]
         n, end = len(lines), f"apad=whole_dur={sec:.3f},atrim=duration={sec:.3f}"
         chain += "".join(f"[b{i}]" for i in range(n)) + f"amix=inputs={n}:normalize=0,{end}[all]"
