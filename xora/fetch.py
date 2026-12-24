@@ -18,7 +18,7 @@ from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from . import envs
-from .catalog import ALL, BY_ID, COMMERCIAL, File, Model, Repo
+from .catalog import ALL, BY_ID, COMMERCIAL, KITS, File, Model, Repo
 from .settings import BIG, MODELS
 
 os.environ.setdefault("HF_HOME", str(BIG / "hf"))
@@ -189,7 +189,8 @@ def show(models: list[Model]) -> None:
 
 
 def main() -> None:
-    ids = [a for a in sys.argv[1:] if not a.startswith("-")]
+    # "trainer" is the one training kit of older versions: now the three kits, for H3, Wan and stills.
+    ids = [k for a in sys.argv[1:] if not a.startswith("-") for k in KITS.get(a, (a,))]
     if "--list" in sys.argv:
         return show(ALL)
     if ids == ["all"]:

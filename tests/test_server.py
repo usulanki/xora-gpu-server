@@ -593,12 +593,26 @@ async def test_real_still(pc: Pc):
 
 # ---------- Small parts ----------
 def test_the_licence_is_the_one_of_the_files_that_are_here(monkeypatch):
-    flux, kit = catalog.BY_ID["flux"], catalog.BY_ID["trainer"]
+    flux, kit = catalog.BY_ID["flux"], catalog.BY_ID["train-flux"]
     assert flux.terms()["commercial"] == kit.terms()["commercial"] == "no"
     monkeypatch.setattr(catalog.File, "here", lambda self: "9b" not in self.name)
-    monkeypatch.setattr(catalog.Repo, "here", lambda self: True)
+    monkeypatch.setattr(catalog.Repo, "here", lambda self: "8B" not in self.repo)
     assert flux.terms() == {"name": "FLUX.2 klein 4B", "licence": "Apache 2.0", "commercial": "yes"}
-    assert kit.terms()["commercial"] == "limits" and catalog.klein()[2] == "klein-4b"
+    assert kit.terms()["commercial"] == "yes" and catalog.klein()[2] == "klein-4b"
+
+
+def test_each_training_kit_brings_only_what_its_engine_needs(monkeypatch):
+    h3, wan, stills = (catalog.BY_ID[k] for k in ("train-h3", "train-wan", "train-flux"))
+    names = lambda m: {getattr(x, "path", x.repo) for x in m.files}  # noqa: E731
+    assert not any("wan" in n.lower() or "klein" in n.lower() or "Qwen3" in n for n in names(h3))
+    assert not any("h3" in n.lower() or "klein" in n.lower() for n in names(wan))
+    assert catalog.kit_for("h3") == "train-h3" and catalog.kit_for("wan") == "train-wan"
+    assert catalog.KITS["trainer"] == ("train-h3", "train-wan", "train-flux")
+    # What the H3 engine brought already is not counted again: the H3 kit is then about 6 GB.
+    monkeypatch.setattr(catalog.File, "here", lambda self: self in catalog.BY_ID["h3"].files)
+    monkeypatch.setattr(catalog.Repo, "here", lambda self: False)
+    assert 5 < catalog.missing_gb(h3) < 7, catalog.missing_gb(h3)
+    assert stills.env == h3.env == wan.env == "train", "one training program for all kits"
 
 
 def test_pack_keeps_the_numbers():

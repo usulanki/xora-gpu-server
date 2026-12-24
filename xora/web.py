@@ -20,7 +20,7 @@ from .passes import EMPTY_SHA, Gate, No, read_key
 from .settings import HERE, KEY, QWEN21
 
 JOB = re.compile(r"^/v1/jobs/([a-z0-9]{6,40})(?:/(start|files|results)(?:/([\w.%-]+))?)?$", re.ASCII)
-MODEL = re.compile(r"^/v1/models/(\w{1,20})$", re.ASCII)
+MODEL = re.compile(r"^/v1/models/([\w-]{1,20})$", re.ASCII)
 LORA = re.compile(r"^/v1/loras/([a-z0-9][a-z0-9_-]{0,39})$", re.ASCII)
 SMALL = 8_000_000  # Bytes of a request that is not a file.
 
@@ -145,7 +145,10 @@ class Door:
             if m.id in self.coming:
                 models[m.id] = {"state": "downloading", "progress": self.coming[m.id]}
             else:
-                models[m.id] = {"state": "ready", **m.terms()} if c.have(m.id) else {"state": "missing"}
+                # A missing engine says how much it still needs, without what other engines brought already.
+                models[m.id] = (
+                    {"state": "ready", **m.terms()} if c.have(m.id) else {"state": "missing", "gb": round(c.missing_gb(m), 1)}
+                )
         return {
             "protocol": PROTOCOL, "version": VERSION, **self.machine, "models": models,
             "refused": list(self.refused)[:20], "kept": sum(map(len, self.jobs.kept.values())),

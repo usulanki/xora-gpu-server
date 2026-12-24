@@ -198,13 +198,16 @@ async def one(w, base: str, folder: Path, room: Path, steps: int, low: float, hi
 
 
 async def run(w) -> None:
-    if not c.have("trainer"):
-        raise Failed("The training kit is not installed on this server. Install it on the Engines screen.")
     p, video = w.params, "wan" if w.params["engine"] == "wan" else "h3"
-    # The file for stills must fit the FLUX.2 klein that this server draws with.
+    kit = c.BY_ID[c.kit_for(video)]
+    if not c.have(kit.id):
+        raise Failed(f"The {kit.name} is not installed on this server. Install it on the Engines screen.")
+    # The file for stills is made only with the kit for stills, and it must fit the FLUX.2 klein this server draws
+    # with. Without it, the training makes the video file alone: stills drawn by Qwen do not use the other one anyway.
     still = c.klein()[2]
-    if not (c.KLEIN9_BASE if still == "klein-9b" else c.KLEIN4_BASE).here():
-        raise Failed(f"The training kit lacks the base of {NAMES[still]}. Install the training kit again.")
+    stills = c.have("train-flux") and (c.KLEIN9_BASE if still == "klein-9b" else c.KLEIN4_BASE).here()
+    if c.have("train-flux") and not stills:
+        w.meta["stills"] = f"The kit for stills lacks the base of {NAMES[still]}, so only the video file was trained."
     pictures = [small(w.pic(r)) for r in w.many("img-")]
     if len(pictures) < 4:
         raise Failed("Training needs at least 4 pictures. 15 to 40 work best.")
@@ -222,13 +225,14 @@ async def run(w) -> None:
         for i, (im, line) in enumerate(zip(pictures, lines, strict=True)):
             (folder / f"{i:03}.png").write_bytes(pics.png(im))
             (folder / f"{i:03}.txt").write_text(line, "utf-8")
-        a, b = round(STEPS[still] * share), round(STEPS[video] * share)
-        made = await one(w, still, folder, r, a, 8, 48, "Training the image file")
-        w.out["image.safetensors"] = signed(next(iter(made.values())), still)
+        a, b = (round(STEPS[still] * share) if stills else 0), round(STEPS[video] * share)
         w.unmarked.add("video.safetensors")
-        if still == "klein-9b":
-            w.marks.add(c.BY_ID["flux"].name)
-        made = await one(w, video, folder, r, b, 48, 99, "Training the video file")
+        if stills:
+            made = await one(w, still, folder, r, a, 8, 48, "Training the image file")
+            w.out["image.safetensors"] = signed(next(iter(made.values())), still)
+            if still == "klein-9b":
+                w.marks.add(c.BY_ID["flux"].name)
+        made = await one(w, video, folder, r, b, 48 if stills else 8, 99, "Training the video file")
     if video == "wan":
         if "high_noise" not in made or "low_noise" not in made:
             raise Failed("The training of Wan 2.2 ended without both of its files. Try again.")

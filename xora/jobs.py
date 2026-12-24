@@ -26,7 +26,7 @@ TYPES = {
     ".ply": "application/octet-stream", ".safetensors": "application/octet-stream",
 }  # fmt: skip
 # Kinds that need another model than the one Xora names in the job.
-NEEDS = {"train": ("trainer",), "repair": ("swap", "aura"), "cards": ("qwen",), "edit": ("qwen",), "look": ("qwen",)}
+NEEDS = {"repair": ("swap", "aura"), "cards": ("qwen",), "edit": ("qwen",), "look": ("qwen",)}
 
 
 class Stopped(Exception):
@@ -182,7 +182,9 @@ class Jobs:
     async def _ready(self, job: Job) -> None:
         """Every model the job needs must be here before the work begins."""
         kind = job.spec["kind"]
-        for m in NEEDS.get(kind, (job.spec["model"],)):
+        # Training needs the kit of the engine it trains for. The kit for stills is optional.
+        needs = (c.kit_for(job.spec["model"]),) if kind == "train" else NEEDS.get(kind, (job.spec["model"],))
+        for m in needs:
             if m in c.BY_ID and not c.have(m):
                 raise Failed(f"{c.BY_ID[m].name} is not installed on this server. Install it on the Engines screen.")
 

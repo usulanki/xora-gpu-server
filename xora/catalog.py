@@ -283,30 +283,51 @@ ALL = [
         "writer", "Qwen3-VL 8B", "Sorts images, reads scripts, describes pictures", "Apache 2.0",
         HF + "Qwen/Qwen3-VL-8B-Instruct", "yes", (WRITER,),
     ),
+    # Training comes in three kits, so each engine downloads only what its own training needs. Files they share with
+    # each other or with the engines, and the training program itself, are downloaded once and then found again.
     Model(
-        "trainer", "Training kit", "Trains faces and places", "FLUX non-commercial, MiniMax H3 and Apache 2.0",
-        "https://github.com/ostris/ai-toolkit", "no",
+        "train-h3", "Training kit for MiniMax H3", "Trains faces and places for H3 videos", H3_LICENCE,
+        "https://github.com/ostris/ai-toolkit", "limits",
+        (H3_REFS, H3_TEXT, H3_VAE_TRAIN, H3_SOUND, H3_ADAPTER, Repo("MiniMaxAI/MiniMax-H3", 0.1, ("*.json", "*.txt", "*.jinja", "*.model"))),
+        H3_NOTE, env="train",
+    ),
+    Model(
+        "train-wan", "Training kit for Wan 2.2", "Trains faces and places for Wan videos", "Apache 2.0",
+        "https://github.com/ostris/ai-toolkit", "yes",
         (
-            KLEIN9_BASE, H3_REFS, H3_TEXT, H3_VAE_TRAIN, H3_SOUND, H3_ADAPTER, WAN_ARA,
-            Repo("Qwen/Qwen3-8B", 16.4), Repo("ai-toolkit/flux2_vae", 0.4),
-            Repo("ai-toolkit/Wan2.2-I2V-A14B-Diffusers-bf16", 57.2), Repo("ai-toolkit/wan2.1-vae", 0.3), WAN_TEXT,
+            WAN_ARA, WAN_TEXT, Repo("ai-toolkit/Wan2.2-I2V-A14B-Diffusers-bf16", 57.2), Repo("ai-toolkit/wan2.1-vae", 0.3),
             # Only the word list and settings of this text model. Its weights are WAN_TEXT.
             Repo("ai-toolkit/umt5_xxl_encoder", 0.01, ("*.json", "*.model")),
-            Repo("MiniMaxAI/MiniMax-H3", 0.1, ("*.json", "*.txt", "*.jinja", "*.model")),
         ),
-        "A face trained on FLUX.2 klein 9B keeps its non-commercial licence. Without a token it trains on klein 4B.",
-        env="train", gated=True, plain=("Training kit", "MiniMax H3 and Apache 2.0", "limits"),
-        instead=(
-            KLEIN4_BASE, H3_REFS, H3_TEXT, H3_VAE_TRAIN, H3_SOUND, H3_ADAPTER, WAN_ARA,
-            Repo("Qwen/Qwen3-4B", 8.1), Repo("ai-toolkit/flux2_vae", 0.4),
-            Repo("ai-toolkit/Wan2.2-I2V-A14B-Diffusers-bf16", 57.2), Repo("ai-toolkit/wan2.1-vae", 0.3), WAN_TEXT,
-            # Only the word list and settings of this text model. Its weights are WAN_TEXT.
-            Repo("ai-toolkit/umt5_xxl_encoder", 0.01, ("*.json", "*.model")),
-            Repo("MiniMaxAI/MiniMax-H3", 0.1, ("*.json", "*.txt", "*.jinja", "*.model")),
-        ),
+        env="train",
+    ),
+    Model(
+        "train-flux", "Training kit for stills", "Trains the file that FLUX.2 klein stills use. Optional", "FLUX non-commercial licence",
+        "https://github.com/ostris/ai-toolkit", "no",
+        (KLEIN9_BASE, Repo("Qwen/Qwen3-8B", 16.4), Repo("ai-toolkit/flux2_vae", 0.4)),
+        "Without it, training makes only the video file. A still file trained on FLUX.2 klein 9B keeps its "
+        "non-commercial licence. Without a token it trains on klein 4B.",
+        env="train", gated=True, plain=("Training kit for stills", "Apache 2.0", "yes"),
+        instead=(KLEIN4_BASE, Repo("Qwen/Qwen3-4B", 8.1), Repo("ai-toolkit/flux2_vae", 0.4)),
     ),
 ]
 BY_ID = {m.id: m for m in ALL}
+# The one training kit of older versions is now three. Its name still installs all of them.
+KITS = {"trainer": ("train-h3", "train-wan", "train-flux")}
+
+
+def missing_gb(m: Model) -> float:
+    """GB of this engine that are not on the disk yet. Files another engine already brought count as here."""
+    import os
+
+    token = os.environ.get("HF_TOKEN") or (BIG / "hf" / "token").exists()
+    things = m.instead if m.instead and not token else m.files
+    return sum((x.size / 1e9 if isinstance(x, File) else x.gb) for x in things if not x.here())
+
+
+def kit_for(video: str) -> str:
+    """The training kit that trains for this video engine."""
+    return "train-wan" if video == "wan" else "train-h3"
 
 
 @cache

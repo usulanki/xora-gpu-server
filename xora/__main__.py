@@ -115,30 +115,23 @@ def check(own: dict) -> None:
 
 def wanted() -> list[str]:
     """Engines this server installs by itself when it starts, in the background, while it already takes work.
-    XORA_INSTALL lists them, separated by commas. Without it: the training kit. XORA_INSTALL=none installs nothing."""
-    said = os.environ.get("XORA_INSTALL", "trainer").strip()
+    XORA_INSTALL lists them, separated by commas. Without it: the training kit for MiniMax H3, about 6 GB once H3 is
+    here. "trainer" means all three training kits. XORA_INSTALL=none installs nothing."""
+    said = os.environ.get("XORA_INSTALL", "train-h3").strip()
     if said.lower() in ("", "none", "no", "0"):
         return []
-    ids = [x.strip() for x in said.split(",") if x.strip()]
+    ids = [k for x in said.split(",") if x.strip() for k in c.KITS.get(x.strip(), (x.strip(),))]
     for x in ids:
         if x not in c.BY_ID:
             print(f"Careful: XORA_INSTALL names {x}, which is not an engine. Known: {', '.join(c.BY_ID)}", flush=True)
     return [x for x in ids if x in c.BY_ID]
 
 
-def still_to_get(m: c.Model) -> float:
-    """GB of this engine that are not on the disk yet. The free files count when there is no token."""
-    from .fetch import token
-
-    things = m.instead if m.instead and not token() else m.files
-    return sum((x.size / 1e9 if isinstance(x, c.File) else x.gb) for x in things if not x.here())
-
-
 def install_wanted(door: Door) -> None:
     for i in wanted():
         if c.have(i):
             continue
-        m, need = c.BY_ID[i], still_to_get(c.BY_ID[i])
+        m, need = c.BY_ID[i], c.missing_gb(c.BY_ID[i])
         c.BIG.mkdir(parents=True, exist_ok=True)
         free = shutil.disk_usage(c.BIG).free / 1e9
         if need + 10 > free:

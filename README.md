@@ -152,7 +152,9 @@ Check that your results are in Xora, then **delete** the server. A stopped serve
 | `indic` | IndicF5 | Indian-language voices | MIT | Yes |
 | `mirror` | WorldMirror 2.0 | 3D location set | Tencent community | With limits: not in the EU, UK or South Korea |
 | `writer` | Qwen3-VL 8B | Sorts images, reads scripts | Apache 2.0 | Yes |
-| `trainer` | Training kit | Trains faces and places | Several | **Mark**, for the file for stills. With klein 4B: same as H3 |
+| `train-h3` | Training kit for MiniMax H3 | Trains faces and places for H3 videos. About 6 GB once `h3` is here | MiniMax H3 community licence | Same as H3 |
+| `train-wan` | Training kit for Wan 2.2 | Trains faces and places for Wan videos | Apache 2.0 | Yes |
+| `train-flux` | Training kit for stills | Optional. Trains the file that FLUX.2 klein stills use; without it, training makes only the video file | FLUX non-commercial | **Mark**. With klein 4B: yes |
 
 **For a film without the mark:** install without a token, and leave out `swap`. Then pictures come from FLUX.2 klein 4B and Qwen, and a drifted face is made again with a new seed instead of repaired. For Indian-language voices without the FLUX files, accept only the IndicF5 page.
 
@@ -228,7 +230,7 @@ Put these in front of the command, for example `XORA_PORT=9000 bash start.sh`.
 | `XORA_RAM` | Memory folder for jobs | `/dev/shm/xora` |
 | `XORA_QUALITY` | `best`, or `fast` for drafts | `best` |
 | `XORA_QWEN` | `2.1` draws Qwen pictures with Qwen-Image-2.1 Turbo, if `qwen21` is installed | `2511` |
-| `XORA_INSTALL` | Engines the server installs by itself at start, in the background, separated by commas. It checks the free disk first. `none` installs nothing | `trainer` (the training kit) |
+| `XORA_INSTALL` | Engines the server installs by itself at start, in the background, separated by commas. It checks the free disk first. `trainer` means all three training kits. `none` installs nothing | `train-h3` (the training kit for MiniMax H3) |
 | `XORA_FETCH_AT_ONCE` | How many model files download at the same time. Lower it if the server's disk or line is slow | `4` |
 | `XORA_KEEP_GB` | How much trained files may stay in memory between jobs, if you allow that in Xora | `4` |
 | `CIVITAI_TOKEN` | Your Civitai key, for community LoRAs that need one | none |
