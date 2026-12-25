@@ -312,6 +312,11 @@ async def test_people(pc: Pc):
         "b5.webp",
         "portrait.webp",
     }
+    # With the other face pictures of the card, those are dressed too.
+    sides = {"f2": face, "f7": face, "x2": face, "item-0-back": picture(200, 200, "#111")}
+    assert set((await pc.do("look", "qwen", look, {**files, **sides}))[0]) == {
+        f"{k}.webp" for k in ("b1", "b2", "b3", "b4", "b5", "f1", "f2", "f7", "x2", "portrait")
+    }
     # A hair style from four sides, then a look with only hair and lipstick: the clothes stay, the pictures are new.
     hair = (await pc.do("hair", "qwen", {"name": "Waves", "note": "dark"}, {"photo-0": picture(400, 400, "#5a3a22")}))[0]
     assert set(hair) == {"h1.webp", "h2.webp", "h3.webp", "h4.webp"} and pics.opened(hair["h1.webp"]).size == (1024, 1024)

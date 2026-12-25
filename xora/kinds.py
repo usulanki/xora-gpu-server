@@ -455,6 +455,86 @@ async def edit(w: Work) -> None:
         w.give(key, im)
 
 
+UPPER = ("Inner", "One-piece", "Top", "Outer")
+
+
+async def look_faces(
+    w: Work, keys: list[str], face: Image.Image, body: Image.Image, items: list[dict], hair: list[Image.Image],
+    styled: str, known: np.ndarray, identity, seed: int, tail: str,
+) -> None:
+    """The face pictures and expressions of a look, in its clothes. `body` is the front body in the look."""
+    upper = [x for x in items if x["layer"] in UPPER]
+    top = upper[-1] if upper else None
+    accs = [x for x in items if x["layer"] == "Accessories"]
+    if not (top or accs or styled):
+        # Nothing that shows on the head or chest changed.
+        for key in ("f1", *keys):
+            w.give(key, w.pic(key))
+        return
+    keep = (
+        "The face, expression, skin, pose, framing, light and background stay exactly as in image 1. "
+        f"{words.VIEWS['f1']}. {tail}"
+    )
+    w.part(66, 69, "Dressing the front face")
+    front = face
+    if top:
+        front, _ = await draw_person(
+            w, "f1",
+            f"Image 2 is a {top['name']}. Image 3 shows the same person as image 1 in their new outfit. Take off everything "
+            "the person in image 1 wears on the upper body, and dress them exactly as in image 3, in the "
+            f"{top['name']} of image 2: the same cut, neckline, collar, colour, pattern and fabric. Nothing of the old "
+            f"clothes stays. The hair stays. {keep}",
+            [front, w.pic(top["role"]), body], known, identity, seed, full=True,
+        )  # fmt: skip
+    for g in range(0, len(accs), 2):
+        pair = accs[g : g + 2]
+        pieces = " ".join(f"Put on the {x['name']} from image {n + 2}." for n, x in enumerate(pair))
+        front, _ = await draw_person(
+            w, "f1",
+            f"Add accessories to the person in image 1. {pieces} Each one is worn in its usual place and copies the shape, "
+            f"metal, stones and colour of its picture exactly. The clothes and hair stay. {keep}",
+            [front, *(w.pic(x["role"]) for x in pair)], known, identity, seed + 1 + g, full=True,
+        )  # fmt: skip
+    if styled:
+        front, _ = await draw_person(
+            w, "f1", f"{styled} The clothes and accessories stay. {keep}", [front, *hair[:2]], known, identity, seed + 9,
+            full=True,
+        )  # fmt: skip
+    w.give("f1", front)
+    # Where a hair style or lipstick is worn, their close-ups change too.
+    todo = [*keys, *(["d2"] if hair else []), *(["d3"] if w.params.get("lips") else [])]
+    for i, key in enumerate(todo):
+        w.part(69 + 17 * i / len(todo), 69 + 17 * (i + 1) / len(todo), f"Dressing the face pictures, {i + 1} of {len(todo)}")
+        if key in words.MOODS:
+            refs = [front]
+            ask = (
+                f"Change only the facial expression of the person in image 1 to {words.MOODS[key]}. It is the same person: "
+                "the same identity, face shape, hair, skin, clothes, jewellery and accessories, framing, light and "
+                f"background as in image 1. {words.FACE}, facing the camera."
+            )
+        elif key[0] == "d":
+            refs = [front]
+            ask = f"Show the person in image 1 again: the same face, hair, skin and makeup. {words.VIEWS[key]}"
+        else:
+            refs = [front, w.pic(key)]
+            ask = (
+                "Image 1 shows the person and the clothes they wear now. Image 2 shows the same person from another side: "
+                f"take from it only how the face{' and head look' if hair else ', head and hair look'} from that side, "
+                "never its clothes, jewellery or background. Show the person of image 1 from that side, wearing exactly "
+                f"the clothes{', hair style' if hair else ''} and accessories of image 1. {words.VIEWS[key]}."
+            )
+        # The piece on the upper body, large: from behind its own back, where Xora has that picture.
+        piece = (f"{top['role']}-back" if key == "f7" else top["role"]) if top and key[0] in "fx" else ""
+        if piece in w.files:
+            refs.append(w.pic(piece))
+            ask += (
+                f" The person wears the {top['name']} of image {len(refs)} exactly: the same cut, collar, colour, pattern "
+                "and fabric, not the top of any other image."
+            )
+        im, _ = await draw_person(w, key, f"{ask} {tail}", refs, known, identity, seed + 10 + i)
+        w.give(key, im)
+
+
 async def look(w: Work) -> None:
     p, seed = w.params, seed_of(w)
     style, tail = p["style"], f"{words.person(p)} {words.style(p['style'])} {words.CARD}"
@@ -486,21 +566,29 @@ async def look(w: Work) -> None:
         )  # fmt: skip
     body, _ = await true_face(w, body, known, identity)
     w.give("b1", body)
+    faces = [k for k in words.VIEWS if k[0] in "fx" and k in w.files and k != "f1"]
+    # Without the other face pictures (an older Xora) only the body is dressed.
+    low, high = (50, 66) if faces else (50, 85)
+    step = (high - low) / 4
     for i, key in enumerate(("b2", "b3", "b4", "b5")):
-        w.part(45 + 10 * i, 55 + 10 * i, f"Dressing side {i + 2} of 5")
-        side = [w.pic(key)] if key in w.files else []
-        first = (
-            "Image 1 shows a person from this side. Image 2 shows the same person in a new outfit. Dress the person in "
-            f"image 1 in exactly the outfit of image 2, seen from this side.{' Give them the hair and makeup of image 2 too.' if styled else ''}"
-            if side
-            else "Show the person in image 1 again in exactly the same outfit."
+        w.part(low + step * i, low + step * (i + 1), f"Dressing side {i + 2} of 5")
+        # The dressed front leads. The old picture of this side still wears other clothes: drawn on, it kept them.
+        refs = [body, w.pic(key) if key in w.files else face]
+        ask = (
+            "Image 1 shows a person in the outfit they wear now. Image 2 is an older picture of the same person from "
+            "another side, in other clothes: take from it only how the body and the head look from that side, never its "
+            "clothes, shoes or accessories. Show the person of image 1 from that side, wearing exactly the outfit of "
+            f"image 1, every piece of it{', with the hair and makeup of image 1' if styled else ''}."
+            if key in w.files
+            else "Show the person in image 1 again in exactly the same outfit. Image 2 is their face."
         )
-        w.give(
-            key,
-            await w.qwen(
-                f"{first} {words.VIEWS[key]}. {words.SHAPE} {tail}", [*side, body, face][:3], BODY_SIZE, seed + 20 + i
-            ),
-        )
+        back = next((x for x in reversed(items) if f"{x['role']}-back" in w.files and x["layer"] in UPPER), None)
+        if key == "b4" and back:
+            refs.append(w.pic(f"{back['role']}-back"))
+            ask += f" Image 3 shows the {back['name']} from behind: copy its back exactly."
+        w.give(key, await w.qwen(f"{ask} {words.VIEWS[key]}. {words.SHAPE} {tail}", refs, BODY_SIZE, seed + 20 + i, full=True))
+    if faces:
+        await look_faces(w, faces, face, body, items, hair, styled, known, identity, seed + 40, tail)
     w.part(85, 99, "Making the portrait of this look")
     portrait, _ = await draw_person(
         w, "f1",
