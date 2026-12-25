@@ -162,11 +162,12 @@ AZIMUTH = (
 )  # fmt: skip
 HEIGHT = ("low-angle shot", "eye-level shot", "elevated shot", "high-angle shot")
 DISTANCE = ("close-up", "medium shot", "wide shot")
+# Said for every picture of a place: close-ups otherwise come with a soft background, and far things in a haze.
+CLEAR = "Everything in sharp focus from the front to the far distance, crisp fine detail, clear air, full contrast."
 TIMES = {
-    "Dawn": "early dawn: low, soft pink and pale blue light, long faint shadows, a little mist",
+    "Dawn": "early dawn: low, soft pink and pale blue light, long faint shadows, clear air",
     "Dusk": "dusk: the last warm orange light low on the horizon, deep blue sky above, lamps just switched on",
     "Night": "night: dark sky, moonlight and the practical lamps of the place, deep shadows, still readable",
-    "Fog": "thick fog: flat pale light, low contrast, things fade with distance",
 }
 # Which piece goes on first, and how it is worn.
 WEAR = {

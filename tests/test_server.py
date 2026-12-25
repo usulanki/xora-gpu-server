@@ -338,7 +338,7 @@ async def test_places(pc: Pc):
     keys = ["d0h1r1", "d2h1r1", "d4h2r0", "d7h3r2"]
     place = {"name": "Lantern lane", "style": "Cinematic", "note": "wet street", "tod": "As shot", "views": keys}
     got, _ = await pc.do("views", "angles", place, {"photo-0": picture(900, 600), "photo-1": await movie(1)})
-    assert set(got) == {f"{k}.webp" for k in keys} and pics.opened(got["d2h1r1.webp"]).size == (1280, 720)
+    assert set(got) == {f"{k}.webp" for k in keys} and pics.opened(got["d2h1r1.webp"]).size == (1664, 928)
     views = {f"view-{k}": got[f"{k}.webp"] for k in keys}
     assert set((await pc.do("views", "angles", {**place, "tod": "Dusk"}, views))[0]) == set(got)
     many = {f"view-d{d}h1r{r}": picture(320, 180, f"#{d}{r}4455") for d in range(4) for r in (1, 2)}

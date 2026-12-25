@@ -17,7 +17,7 @@ from .comfy import Comfy, Failed, Flow, put
 from .faces import EYES, SAME, array
 from .settings import BEST, QWEN21, small
 
-FACE_SIZE, BODY_SIZE, PORTRAIT_SIZE, VIEW_SIZE = (960, 1152), (800, 1520), (912, 1136), (1280, 720)
+FACE_SIZE, BODY_SIZE, PORTRAIT_SIZE, VIEW_SIZE = (960, 1152), (800, 1520), (912, 1136), (1664, 928)
 # The size a view of a place is kept at: it fills the screen.
 BIG_VIEW = (1920, 1080)
 # Shop items are only ever reference pictures for Qwen, which brings every reference to 1 megapixel. They are drawn at
@@ -610,7 +610,8 @@ ITEM_SIDES = {"left": "from its left side", "right": "from its right side", "bac
 async def views(w: Work) -> None:
     p, seed, size = w.params, seed_of(w), VIEW_SIZE
     keys, tod = p["views"], words.TIMES.get(p["tod"], "")
-    look = words.style(p["style"])
+    # A place is sharp all the way back, whatever the look style says about the lens.
+    look = words.style(p["style"]).replace("shallow depth of field", "deep focus")
     before = {k: w.pic(f"view-{k}") for k in keys if f"view-{k}" in w.files}
     main = "d0h1r1"
     if before:
@@ -618,12 +619,12 @@ async def views(w: Work) -> None:
         lead_key = main if main in before else next(iter(before))
         w.part(0, 6, f"Making the first view at {p['tod'].lower()}")
         keep = "Nothing else changes: the same place, buildings, objects, camera and framing, no people added."
-        lead = await w.qwen(f"Change the time of day in image 1 to {tod}. {keep}", [before[lead_key]], size, seed, full=True)
+        lead = await w.qwen(f"Change the time of day in image 1 to {tod}. {keep} {words.CLEAR}", [before[lead_key]], size, seed, full=True)
         w.give(lead_key, await sharp_view(w, lead, seed))
         rest = [k for k in keys if k in before and k != lead_key]
         for i, k in enumerate(rest):
             w.part(6 + 93 * i / len(rest), 6 + 93 * (i + 1) / len(rest), f"View {i + 2} of {len(rest) + 1}")
-            ask = f"Give image 1 the time of day, sky, light and colours of image 2: {tod}. {keep}"
+            ask = f"Give image 1 the time of day, sky, light and colours of image 2: {tod}. {keep} {words.CLEAR}"
             w.give(k, await sharp_view(w, await w.qwen(ask, [before[k], lead], size, seed + i + 1), seed + i + 1))
         return
     shots: list[Image.Image] = []
@@ -641,7 +642,7 @@ async def views(w: Work) -> None:
         time = f" The time of day is {tod}." if tod else ""
         first = await w.qwen(
             f"{p['note'].strip()}{time} Keep the place, its buildings, objects and the camera of image 1 as they are. No "
-            f"people. {look}", [first], size, seed, full=True,
+            f"people. {look} {words.CLEAR}", [first], size, seed, full=True,
         )  # fmt: skip
         photo = None
     todo = [k for k in keys if k != main]
@@ -655,6 +656,7 @@ async def views(w: Work) -> None:
             # The far sides are not in the first photo. Another photo of the place helps the model not to invent them.
             refs.append(pics.fit(shots[1 + (int(k[1]) - 2) % (len(shots) - 1)], *size))
             ask += ". Image 2 shows another part of the same place"
+        ask += f". {words.CLEAR}"
         # Eight steps where the server has the 8-step add-on: four left the views soft.
         made = await w.qwen(ask, refs, size, seed, angle=True, fine=c.have("qwen"))
         w.give(k, await sharp_view(w, made, seed + i + 1))
