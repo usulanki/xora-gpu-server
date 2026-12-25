@@ -253,9 +253,13 @@ async def finish(video: bytes, sec: float, sound_from: bytes | None = None, sile
         return (r / "out.mp4").read_bytes()
 
 
-async def join(parts: list[bytes], fps: float = 24, sound: bool = False) -> bytes:
+TAIL = 0.25  # How long the sound of a part rings on under the next one, so no word is cut off.
+
+
+async def join(parts: list[bytes], fps: float = 24, sound: bool = False, keep: list[int] | None = None) -> bytes:
     """Puts passes behind each other. The first frame of a pass repeats the last one of the pass before.
-    With `sound` the sound of each pass comes along, cut by the same frame."""
+    With `sound` the sound of each pass comes along, cut by the same frame. `keep`: how many frames of each pass count,
+    the repeated one included. What a model made beyond them is left out, so every pass starts on its second."""
     if len(parts) == 1:
         return parts[0]
     n = len(parts)
@@ -265,8 +269,23 @@ async def join(parts: list[bytes], fps: float = 24, sound: bool = False) -> byte
             (r / f"p{i}").write_bytes(p)
             names += ["-i", f"p{i}"]
         heard = sound and all([(await probe(r / f"p{i}"))["sound"] for i in range(n)])
-        chain = "".join(f"[{i}:v]{'trim=start_frame=1,' if i else ''}setpts=PTS-STARTPTS[v{i}];" for i in range(n))
-        if heard:
+        upto = [f":end_frame={k}" for k in keep] if keep else [""] * n
+        chain = "".join(f"[{i}:v]trim=start_frame={min(i, 1)}{upto[i]},setpts=PTS-STARTPTS[v{i}];" for i in range(n))
+        if heard and keep:
+            at = 0.0
+            for i, k in enumerate(keep):
+                long = (k - min(i, 1)) / fps
+                more = TAIL if i < n - 1 else 0
+                fade = f"afade=t=out:st={long:.4f}:d={TAIL}," if more else ""
+                chain += (
+                    f"[{i}:a]aresample=48000,atrim=start={min(i, 1) / fps:.4f}:duration={long + more:.4f},"
+                    f"asetpts=PTS-STARTPTS,{fade}adelay={round(at * 1000)}:all=1[a{i}];"
+                )
+                at += long
+            chain += "".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[v];"
+            chain += "".join(f"[a{i}]" for i in range(n)) + f"amix=inputs={n}:duration=longest:normalize=0[a]"
+            maps = ["-map", "[v]", "-map", "[a]", "-c:a", "pcm_s16le"]
+        elif heard:
             cut = 1 / fps
             chain += "".join(
                 f"[{i}:a]aresample=48000,{f'atrim=start={cut:.4f},' if i else ''}asetpts=PTS-STARTPTS[a{i}];"
@@ -281,14 +300,16 @@ async def join(parts: list[bytes], fps: float = 24, sound: bool = False) -> byte
         return (r / "out.mov").read_bytes()
 
 
-async def preview(video: bytes, after: bool, fps: float = 24) -> bytes:
+async def preview(video: bytes, after: bool, fps: float = 24, keep: int = 0) -> bytes:
     """A small copy of one part for watching while the rest is made: H.264, which every browser plays without help.
-    A part `after` another starts with that part's last frame again, so it is left out here."""
+    A part `after` another starts with that part's last frame again, so it is left out here, as is all beyond `keep`."""
     with Room() as r:
         (r / "v").write_bytes(video)
         heard = (await probe(r / "v"))["sound"]
-        cut = "trim=start_frame=1,setpts=PTS-STARTPTS," if after else ""
-        more = ["-af", f"atrim=start={1 / fps:.4f},asetpts=PTS-STARTPTS"] if after and heard else []
+        skip = int(after)
+        end, stop = (f":end_frame={keep}", f":end={keep / fps:.4f}") if keep else ("", "")
+        cut = f"trim=start_frame={skip}{end},setpts=PTS-STARTPTS," if after or keep else ""
+        more = ["-af", f"atrim=start={skip / fps:.4f}{stop},asetpts=PTS-STARTPTS"] if heard and (after or keep) else []
         await ffmpeg(
             "-i", "v", "-vf", f"{cut}format=yuv420p", *more, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
             "-movflags", "+faststart", *(["-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "48000"] if heard else ["-an"]),

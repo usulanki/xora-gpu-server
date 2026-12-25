@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from PIL import Image, ImageDraw
 from stand_ins import MISSING
 
-from xora import catalog, pics, train, web, words
+from xora import catalog, flows, pics, train, web, words
 from xora.comfy import Comfy
 from xora.jobs import Jobs, files_left
 from xora.passes import EMPTY_SHA, Gate
@@ -610,6 +610,15 @@ async def test_real_still(pc: Pc):
 
 
 # ---------- Small parts ----------
+def test_a_long_h3_shot_keeps_to_its_seconds():
+    """Every part gives the frames of its own seconds, so later moments and words are not late."""
+    assert flows.h3_share([4, 4, 4]) == [96, 97, 97] and flows.h3_share([5]) == [120]
+    for longs in ([3, 3.5, 4.2], [10 / 3] * 3):
+        keep = flows.h3_share(longs)
+        assert sum(keep) - (len(keep) - 1) == round(sum(longs) * 24)
+        assert all(flows.h3_frames(k / 24) >= k for k in keep)
+
+
 def test_the_licence_is_the_one_of_the_files_that_are_here(monkeypatch):
     flux, kit = catalog.BY_ID["flux"], catalog.BY_ID["train-flux"]
     assert flux.terms()["commercial"] == kit.terms()["commercial"] == "no"

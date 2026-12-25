@@ -8,7 +8,7 @@ from .comfy import Flow, Out
 WAN_AVOID = (
     "色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，"
     "JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，"
-    "手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走"
+    "手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走，蜡像感，过度光滑的皮肤，塑料感皮肤"
 )
 
 
@@ -71,10 +71,12 @@ def klein(
 def qwen(
     prompt: str, refs: list[str], width: int, height: int, seed: int, full: bool = False, angle: bool = False,
     steps: int = 40, loras: list[tuple[str, float]] | None = None, fine: bool = False,
+    avoid: str = " ",
 ) -> Flow:  # fmt: skip
     """Edits up to three pictures into one. `full` takes `steps` (40, or 25 for "average"), otherwise 8 with the fast add-on.
     `loras`: community add-ons, laid on the model first, under the fast and angle add-ons. With `angle`, `fine` draws
-    in 8 steps with the 8-step add-on instead of 4: sharper camera positions of a place, a little slower."""
+    in 8 steps with the 8-step add-on instead of 4: sharper camera positions of a place, a little slower. `avoid`: what
+    the picture stays away from; only `full` listens to it."""
     g = Flow()
     model, clip, v = unet(g, c.QWEN), text(g, c.QWEN_TEXT, "qwen_image"), vae(g, c.QWEN_VAE)
     for name, weight in loras or []:
@@ -97,7 +99,7 @@ def qwen(
 
     made = g(
         "KSampler", model=model, seed=seed, steps=steps, cfg=cfg, sampler_name="euler", scheduler="simple",
-        positive=read(prompt), negative=read(" "), denoise=1.0,
+        positive=read(prompt), negative=read(avoid if full else " "), denoise=1.0,
         latent_image=g("EmptySD3LatentImage", width=width, height=height, batch_size=1),
     )  # fmt: skip
     g.pictures("out", g("VAEDecode", samples=made, vae=v))
@@ -193,13 +195,20 @@ def h3_frames(sec: float) -> int:
     return n + (5 - n % 17) % 17
 
 
+def h3_share(longs: list[float]) -> list[int]:
+    """How many frames of each part of a long shot are kept. H3 makes more than a part asked for: kept, they would make
+    every later moment and word come late. A later part counts one more, since it opens with the last frame before it."""
+    ends = [round(sum(longs[: i + 1]) * 24) for i in range(len(longs))]
+    return [e - (ends[i - 1] - 1 if i else 0) for i, e in enumerate(ends)]
+
+
 def h3(
     prompt: str, width: int, height: int, sec: float, seed: int, first: str | None, last: str | None,
     refs: list[str], voices: list[str], loras: list[tuple[str, float]], sound: bool, fast: bool = False,
-    end: bool = False,
+    end: int = 0,
 ) -> Flow:  # fmt: skip
     """Video with sound. With reference pictures it uses the reference model and pins the approved still to frame 0.
-    With `end` the last frame comes out too, as "end": the next part of a long shot starts from it."""
+    With `end` frame number `end` comes out too, as "end": the last one kept, where the next part starts."""
     g = Flow()
     by_refs = bool(refs or voices)
     model = unet(g, c.H3_REFS if by_refs else c.H3_FIRST)
@@ -242,8 +251,7 @@ def h3(
     seen = g("VAEDecode", samples=made, vae=v)
     g.movie("out", seen, 24, heard)
     if end:
-        # ImageFromBatch keeps the index inside the batch, so this is the last frame whatever the count.
-        g.pictures("end", g("ImageFromBatch", image=seen, batch_index=size["length"] - 1, length=1))
+        g.pictures("end", g("ImageFromBatch", image=seen, batch_index=min(end, size["length"]) - 1, length=1))
     return g
 
 

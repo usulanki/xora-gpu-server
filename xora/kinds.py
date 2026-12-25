@@ -765,7 +765,7 @@ async def still(w: Work) -> None:
         if w.model == "flux":
             made.append(await w.draw(flows.klein(prompt, [w.lay(x) for x in pictures], *size, seed + i, loras)))
         else:
-            made.append(await w.qwen(prompt, pictures[:3], size, seed + i, full=True))
+            made.append(await w.qwen(prompt, pictures[:3], size, seed + i, full=True, avoid=words.avoid(style)))
     for i, im in enumerate(await finish_stills(w, made, style, low)):
         w.give(f"pic-{i}", im)
 
@@ -804,7 +804,7 @@ async def image(w: Work) -> None:
                 bx, by = max(16, round(pw * sx)), max(16, round(ph * sy))
                 box = ((work[0] - bx) // 2, (work[1] - by) // 2, bx, by)
                 canvas = pics.padded(last, *work, box)
-                made = await w.qwen(f"{words.extend(wish)}\n{words.style(style)}", [canvas], work, seed + i + k, full=quality != "medium", steps=25 if quality == "average" else 40)
+                made = await w.qwen(f"{words.extend(wish)}\n{words.style(style)}", [canvas], work, seed + i + k, full=quality != "medium", steps=25 if quality == "average" else 40, avoid=words.avoid(style))
                 last, _ = pics.keep_middle(made.resize(work), last, box)
             w.out[f"pic-{i}.webp"] = pics.webp(last)
         pictures = []
@@ -814,7 +814,7 @@ async def image(w: Work) -> None:
         if w.model == "flux":
             im = await w.draw(flows.klein(prompt, [w.lay(x) for x in pictures], *size, seed + i))
         else:
-            im = await w.qwen(prompt, pictures[:3], size, seed + i, full=quality != "medium", steps=25 if quality == "average" else 40)
+            im = await w.qwen(prompt, pictures[:3], size, seed + i, full=quality != "medium", steps=25 if quality == "average" else 40, avoid=words.avoid(style))
         w.out[f"pic-{i}.webp"] = pics.webp(im)
     if finish:
         for i in range(n):
@@ -1154,21 +1154,22 @@ async def video_h3(w: Work, p: dict, seed: int, sec: float, real: bool, top: flo
     if "last" in w.files:
         last = w.lay(pics.fit(w.pic("last"), *size))
     shown = [w.lay(s) for s in sheets]
-    for i, (long, said) in enumerate(parts):
+    keep = flows.h3_share([long for long, _ in parts])
+    for i, (_, said) in enumerate(parts):
         w.part(top * i / n, top * (i + 1) / n, f"Making the video{f', part {i + 1} of {n}' if n > 1 else ''}")
         words = lead + "\n".join([said, *more])
         flow = flows.h3(
-            words, *size, long, seed + i, w.lay(frame) if frame else None, last if i == n - 1 else None, shown,
+            words, *size, keep[i] / 24, seed + i, w.lay(frame) if frame else None, last if i == n - 1 else None, shown,
             voices, loras, sound,
-            fast, end=i < n - 1,
+            fast, end=keep[i] if i < n - 1 else 0,
         )  # fmt: skip
         got = await w.run(flow)
         made.append(got["out"][0])
         if n > 1:
-            w.offer(await pics.preview(got["out"][0], after=i > 0))
+            w.offer(await pics.preview(got["out"][0], after=i > 0, keep=keep[i]))
         if i < n - 1:
             frame = pics.rgb(got["end"][0])
-    return await pics.join(made, 24, sound)
+    return await pics.join(made, 24, sound, keep)
 
 
 def h3_parts(p: dict, prompt: str, sec: float) -> list[tuple[float, str]]:

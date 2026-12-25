@@ -3,8 +3,8 @@
 # Styles where the result should pass for a photograph. Only these get realism add-ons and face repair.
 REAL = ("Very realistic", "Realistic", "Natural", "Cinematic")
 LOOKS = {
-    "Very realistic": "A real photograph taken with a full-frame camera and an 85 mm lens: healthy, natural skin with a "
-    "soft, fine texture, natural colour, light natural retouching.",
+    "Very realistic": "A real photograph taken with a full-frame camera and an 85 mm lens: healthy skin with its own "
+    "fine, natural texture and colour, separate strands of hair, crisp focus, no retouching.",
     "Realistic": "A realistic photograph with natural skin texture, true colours and believable light.",
     "Natural": "A natural, unposed photograph in soft daylight, plain colours, no retouching.",
     "Cinematic": "A still from a feature film: motivated soft light, gentle contrast, shallow depth of field, fine grain, "
@@ -22,10 +22,15 @@ FACE = (
     "nipple line, with the whole head, the neck, both shoulders and the upper chest in the picture, the face not "
     "filling the frame"
 )
-# Close-ups magnify the skin. Without this they show every pore, which reads as harsh rather than real.
+# Close-ups magnify the skin: every pore reads as harsh, and skin without any texture as wax. This asks for the middle.
 SOFT = (
-    "Beauty close-up in soft, flattering diffused light: smooth, even, healthy skin with only a faint natural texture, "
-    "no visible pores, no blemishes, a gentle natural glow"
+    "Close-up in soft, even daylight, in crisp focus: healthy, real skin with a fine natural texture, small changes of "
+    "tone and fine facial hair, no enlarged pores, no blemishes, no skin smoothing, no haze or glow"
+)
+# What a realistic picture stays away from, for the models that listen to it: low quality, bent limbs and fingers, too
+# much colour, the look of wax, faces without detail, skin that is too smooth, the look of AI. Qwen's own list.
+AVOID = (
+    "低分辨率，低画质，肢体畸形，手指畸形，画面过饱和，蜡像感，人脸无细节，过度光滑，塑料感皮肤，磨皮，柔光朦胧，画面具有AI感"
 )
 # Every body picture stands the same way, whatever the pose in the photos: straight, like a fitting or a lineup.
 STAND = (
@@ -59,8 +64,8 @@ COVER = (
     "exactly as in image 1, with the body shape of image 2. A three-quarter pose: the shoulders and body turned "
     "three-quarters towards the left edge of the picture, the face turned back towards the camera, the eyes looking "
     "straight into the lens, a gentle, natural closed-mouth smile, arms relaxed at the sides and out of the frame. A "
-    "smooth warm gradient studio backdrop from peach to dusty rose, softly blurred. Soft, glowing beauty light from the "
-    "front and one side, a gentle sheen on the skin, smooth healthy skin with a faint natural texture."
+    "smooth warm gradient studio backdrop from peach to dusty rose, softly blurred. Soft beauty light from the front "
+    "and one side, healthy, real skin with a fine natural texture, separate strands of hair, the face in crisp focus."
 )
 COVER_JEWELLERY = {
     False: "with no jewellery and no accessories",
@@ -183,6 +188,11 @@ WEAR = {
 
 def style(name: str) -> str:
     return LOOKS.get(name, LOOKS["Cinematic"])
+
+
+def avoid(name: str) -> str:
+    """The words a picture in this style stays away from. Drawn styles may be as smooth as they like."""
+    return AVOID if name in REAL else " "
 
 
 def style_in(prompt: str) -> str:
