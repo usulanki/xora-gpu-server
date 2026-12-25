@@ -292,8 +292,8 @@ async def test_people(pc: Pc):
     face, body = picture(600, 720), picture(500, 1000, "#225577")
     got, _ = await pc.do("cards", "qwen", WHO, {"photo-f1": face, "photo-b1": body, "photo-f3": picture(300, 300)})
     assert set(got) == {f"{k}.webp" for k in CARD}
-    assert pics.opened(got["f1.webp"]).size == (960, 1152) and pics.opened(got["b1.webp"]).size == (800, 1520)
-    assert pics.opened(got["d1.webp"]).size == (1024, 1024) and pics.opened(got["portrait.webp"]).size == (912, 1136)
+    assert pics.opened(got["f1.webp"]).size == (960, 1152) and pics.opened(got["b1.webp"]).size == (800, 1536)
+    assert pics.opened(got["d1.webp"]).size == (1024, 1024) and pics.opened(got["portrait.webp"]).size == (928, 1152)
     cards = {f"card-{k}": got[f"{k}.webp"] for k in ("f1", "f2", "b1", "b2", "x1")}
     change = {**WHO, "ask": "short red hair", "scope": "Hair", "only": []}
     assert set((await pc.do("edit", "qwen", change, cards))[0]) == {f"{k}.webp" for k in CARD}
@@ -313,9 +313,9 @@ async def test_people(pc: Pc):
         "portrait.webp",
     }
     # With the other face pictures of the card, those are dressed too.
-    sides = {"f2": face, "f7": face, "x2": face, "item-0-back": picture(200, 200, "#111")}
+    sides = {"f2": face, "f7": face, "x2": face, "d1": face, "d4": face, "item-0-back": picture(200, 200, "#111")}
     assert set((await pc.do("look", "qwen", look, {**files, **sides}))[0]) == {
-        f"{k}.webp" for k in ("b1", "b2", "b3", "b4", "b5", "f1", "f2", "f7", "x2", "portrait")
+        f"{k}.webp" for k in ("b1", "b2", "b3", "b4", "b5", "f1", "f2", "f7", "x2", "d1", "d4", "portrait")
     }
     # A hair style from four sides, then a look with only hair and lipstick: the clothes stay, the pictures are new.
     hair = (await pc.do("hair", "qwen", {"name": "Waves", "note": "dark"}, {"photo-0": picture(400, 400, "#5a3a22")}))[0]
@@ -621,7 +621,8 @@ def test_every_picture_of_a_person_stays_large():
     for n, across, down in ((1, 1, 1), (2, 2, 1), (4, 4, 1), (5, 3, 2), (8, 4, 2)):
         im = pics.person_sheet([card() for _ in range(n)], 1_000_000)
         one = (im.width / across) * (im.height / down)
-        assert 0.93e6 < one < 1.06e6, (n, im.size)
+        assert 0.9e6 < one < 1.06e6, (n, im.size)
+        assert n == 1 or not (im.width % 32 or im.height % 32), "H3 takes a sheet as it is"
     assert pics.person_sheet([card()], 9_000_000).size == (1216, 1600), "never drawn larger than it is"
 
 

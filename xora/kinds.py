@@ -17,7 +17,8 @@ from .comfy import Comfy, Failed, Flow, put
 from .faces import EYES, SAME, array
 from .settings import BEST, QWEN21, small
 
-FACE_SIZE, BODY_SIZE, PORTRAIT_SIZE, VIEW_SIZE = (960, 1152), (800, 1520), (912, 1136), (1664, 928)
+# People are drawn in whole blocks of 32 pixels, the way H3 reads them, so H3 never has to resize them.
+FACE_SIZE, BODY_SIZE, PORTRAIT_SIZE, VIEW_SIZE = (960, 1152), (800, 1536), (928, 1152), (1664, 928)
 # The size a view of a place is kept at: it fills the screen.
 BIG_VIEW = (1920, 1080)
 # Shop items are only ever reference pictures for Qwen, which brings every reference to 1 megapixel. They are drawn at
@@ -501,8 +502,10 @@ async def look_faces(
             full=True,
         )  # fmt: skip
     w.give("f1", front)
-    # Where a hair style or lipstick is worn, their close-ups change too.
-    todo = [*keys, *(["d2"] if hair else []), *(["d3"] if w.params.get("lips") else [])]
+    # An older Xora sends no close-ups: then only those of a new hair style or lipstick are made.
+    lips = w.params.get("lips")
+    new = [*(["d2"] if hair else []), *(["d3"] if lips else [])]
+    todo = [*keys, *(k for k in new if k not in keys)]
     for i, key in enumerate(todo):
         w.part(69 + 17 * i / len(todo), 69 + 17 * (i + 1) / len(todo), f"Dressing the face pictures, {i + 1} of {len(todo)}")
         if key in words.MOODS:
@@ -514,7 +517,16 @@ async def look_faces(
             )
         elif key[0] == "d":
             refs = [front]
-            ask = f"Show the person in image 1 again: the same face, hair, skin and makeup. {words.VIEWS[key]}"
+            ask = (
+                f"A new close-up of the person in image 1, as they look now. {words.VIEWS[key]}. The same face, hair, skin and "
+                "makeup. Any clothes, jewellery or accessories in the frame are exactly those of image 1."
+            )
+            if key in w.files and key not in new:
+                refs.append(w.pic(key))
+                ask += (
+                    " Image 2 is an older close-up of the same person: take from it only the framing and the fine detail of "
+                    "the eyes, lips, hair and skin, never its clothes, jewellery or background."
+                )
         else:
             refs = [front, w.pic(key)]
             ask = (
@@ -566,7 +578,7 @@ async def look(w: Work) -> None:
         )  # fmt: skip
     body, _ = await true_face(w, body, known, identity)
     w.give("b1", body)
-    faces = [k for k in words.VIEWS if k[0] in "fx" and k in w.files and k != "f1"]
+    faces = [k for k in words.VIEWS if k[0] in "fxd" and k in w.files and k != "f1"]
     # Without the other face pictures (an older Xora) only the body is dressed.
     low, high = (50, 66) if faces else (50, 85)
     step = (high - low) / 4

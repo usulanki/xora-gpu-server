@@ -98,7 +98,7 @@ def sheet_height(images: list[Image.Image], pixels: int, gap: int = 16) -> int:
     k = sum(im.width / im.height for im in images)
     g = gap * (len(images) - 1)
     h = (-g + (g * g + 4 * k * pixels) ** 0.5) / (2 * k)
-    return max(64, min(int(h) // 16 * 16, min(im.height for im in images)))
+    return max(64, min(int(h), min(im.height for im in images)) // 32 * 32)
 
 
 def side_by_side(images: list[Image.Image], height: int = 1024) -> Image.Image:
@@ -119,11 +119,13 @@ def person_sheet(images: list[Image.Image], each: int) -> Image.Image:
         return shrink(images[0], each)
     half = len(images) if len(images) <= 4 else (len(images) + 1) // 2
     rows = [side_by_side(r, sheet_height(r, each * len(r))) for r in (images[:half], images[half:]) if r]
-    if len(rows) == 1:
-        return rows[0]
-    sheet = Image.new("RGB", (max(r.width for r in rows), sum(r.height for r in rows) + 16), (255, 255, 255))
-    sheet.paste(rows[0], (0, 0))
-    sheet.paste(rows[1], (0, rows[0].height + 16))
+    # White up to whole blocks of 32 pixels: H3 would resize any other sheet, and blur it a little.
+    wide, high = max(r.width for r in rows), sum(r.height for r in rows) + 16 * (len(rows) - 1)
+    sheet = Image.new("RGB", (-(-wide // 32) * 32, -(-high // 32) * 32), (255, 255, 255))
+    y = 0
+    for r in rows:
+        sheet.paste(r, (0, y))
+        y += r.height + 16
     return sheet
 
 
