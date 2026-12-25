@@ -7,6 +7,8 @@
 """
 
 import json
+import shutil
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -234,7 +236,7 @@ ALL = [
         (H3_FIRST, H3_REFS, H3_TEXT, H3_VAE, H3_SOUND, H3_FIRST_FAST, H3_REFS_FAST), H3_NOTE,
     ),
     Model(
-        "real", "H3 Realism People", "Natural skin and faces in H3 videos", H3_LICENCE,
+        "real", "H3 Realism People", "Film look for people in H3 videos. Optional: off unless XORA_H3_REAL is set", H3_LICENCE,
         HF + "fal/MiniMax-H3-Realism-People-LoRA", "limits", (H3_REAL,), H3_NOTE,
     ),
     Model(
@@ -337,6 +339,46 @@ def parts(m: Model) -> list[dict]:
         else {"name": x.repo, "to": "hf", "gb": round(x.gb, 2), "here": x.here()}
         for x in things
     ]
+
+
+# ---------- Taking a model off the disk ----------
+def _used(but: Model, coming: Iterable[str] = ()) -> dict[File | Repo, list[str]]:
+    """The files that the other models on this server need, and the names of those models."""
+    used: dict[File | Repo, list[str]] = {}
+    for m in ALL:
+        if m.id == but.id:
+            continue
+        for things in (m.files, m.instead):
+            if things and (m.id in coming or all(x.here() for x in things)):
+                for x in things:
+                    used.setdefault(x, []).append(m.name)
+    return used
+
+
+def owned(m: Model, coming: Iterable[str] = ()) -> tuple[list[File | Repo], float, list[str]]:
+    """What goes when this model is uninstalled: its files that no other installed model needs, their GB, and the names
+    of the models it shares the rest with."""
+    used = _used(m, coming)
+    here = [x for x in dict.fromkeys((*m.files, *m.instead)) if x.here()]
+    mine = [x for x in here if x not in used]
+    shared = dict.fromkeys(name for x in here if x in used for name in used[x])
+    return mine, sum(x.size / 1e9 if isinstance(x, File) else x.gb for x in mine), list(shared)
+
+
+def uninstall(m: Model, coming: Iterable[str] = ()) -> float:
+    """Deletes those files for good, and gives back how many GB that made free. Only files of Xora's own list go."""
+    import os
+
+    mine, gb, _ = owned(m, coming)
+    hub = Path(os.environ.get("HF_HOME", BIG / "hf")) / "hub"
+    for x in mine:
+        if isinstance(x, File):
+            x.full.unlink(missing_ok=True)
+        else:
+            # The mark goes first: half a repository must never count as installed.
+            x.mark.unlink(missing_ok=True)
+            shutil.rmtree(hub / f"models--{x.repo.replace('/', '--')}", ignore_errors=True)
+    return gb
 
 
 def kit_for(video: str) -> str:

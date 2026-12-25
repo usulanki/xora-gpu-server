@@ -251,6 +251,9 @@ def h3(
     heard = g("VAEDecodeAudio", samples=made, vae=ear) if sound else None
     seen = g("VAEDecode", samples=made, vae=v)
     g.movie("out", seen, 24, heard)
+    if first:
+        # What became of the frame it started from: Xora compares the two, so the colours do not drift.
+        g.pictures("start", g("ImageFromBatch", image=seen, batch_index=0, length=1))
     if end:
         g.pictures("end", g("ImageFromBatch", image=seen, batch_index=min(end, size["length"]) - 1, length=1))
     return g

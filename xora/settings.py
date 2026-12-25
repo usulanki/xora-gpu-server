@@ -32,6 +32,12 @@ HOST = os.environ.get("XORA_HOST", "0.0.0.0")
 COMFY_PORT = int(os.environ.get("XORA_COMFY_PORT", "8188"))
 # "best" adds the slow finishing steps: light matching, face repair on stills, detail and smoothing.
 BEST = os.environ.get("XORA_QUALITY", "best") != "fast"
+# How strongly the Realism People add-on works in H3 videos, 0 to 1. It brings the light of films along, which can make
+# skin darker than in the pictures of the person, so it is off unless it is asked for.
+try:
+    H3_REALISM = min(1.0, max(0.0, float(os.environ.get("XORA_H3_REAL", "0"))))
+except ValueError:
+    H3_REALISM = 0.0
 # "2.1" draws Qwen pictures with Qwen-Image-2.1 Turbo when it is installed: quicker, but for research only.
 # The angle add-on and community LoRAs were made for Qwen-Image-Edit-2511, so those pictures stay on it.
 QWEN21 = os.environ.get("XORA_QWEN", "2511").strip().lower() in ("2.1", "21", "turbo", "qwen21")

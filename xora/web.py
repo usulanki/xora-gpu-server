@@ -111,6 +111,9 @@ class Door:
         if method == "POST" and (m := MODEL.match(path)):
             await self.body(req, allow("model"))
             return self.install(m[1].split(","))
+        if method == "DELETE" and (m := MODEL.match(path)):
+            await self.body(req, allow("model"))
+            return await self.uninstall(m[1])
         if method == "GET" and path == "/v1/loras":
             await self.body(req, allow("read"))
             return web.json_response({"loras": community.listed(), "coming": list(self.loras.values())})
@@ -175,6 +178,9 @@ class Door:
                 if m.id in self.failed:
                     models[m.id]["error"] = self.failed[m.id]
             models[m.id]["parts"] = c.parts(m)
+            # What uninstalling it makes free. Files that other models need stay.
+            _, gb, shared = c.owned(m, self.coming)
+            models[m.id] |= {"frees": round(gb, 2), "shared": shared}
         return {
             "protocol": PROTOCOL, "version": VERSION, **self.machine, "models": models,
             "refused": list(self.refused)[:20], "kept": sum(map(len, self.jobs.kept.values())),
@@ -207,6 +213,24 @@ class Door:
             before = self.fetching
             self.fetching = asyncio.create_task(self.fetch(new, before))
         return web.json_response({})
+
+    async def uninstall(self, id: str) -> web.Response:
+        """Deletes the files of one model, except those another installed model needs."""
+        m = c.BY_ID.get(id)
+        if not m:
+            raise No(404, "This server does not know that model")
+        if self.coming or (self.fetching and not self.fetching.done()):
+            raise No(409, "The server is still downloading. Uninstall when it is done.")
+        if self.jobs.busy():
+            raise No(409, "The server is working. Uninstall when the queue is empty.")
+        mine, _, shared = c.owned(m)
+        if not mine:
+            raise No(409, f"Its files are also used by {', '.join(shared)}. Uninstall that first." if shared else "It is not installed.")
+        await self.jobs.let_go()
+        gb = await asyncio.to_thread(c.uninstall, m)
+        self.failed.pop(id, None)
+        print(f"{time.strftime('%H:%M:%S')}  {m.name} is uninstalled, {gb:.1f} GB are free again", flush=True)
+        return web.json_response({"gb": round(gb, 2)})
 
     async def fetch(self, ids: list[str], before: asyncio.Task | None) -> None:
         """The models of one request come together, in a program of their own. A later request waits for it."""

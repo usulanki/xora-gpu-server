@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageOps, ImageStat
 
 from .comfy import Failed
 from .settings import RAM
@@ -341,6 +341,37 @@ async def at_size(video: bytes, w: int, h: int, fps: float) -> bytes:
         (r / "v").write_bytes(video)
         shape = f"fps={fps},scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h}"
         await ffmpeg("-i", "v", "-an", "-vf", shape, *PRORES, "o.mov", cwd=r)
+        return (r / "o.mov").read_bytes()
+
+
+def drift(given: Image.Image, made: Image.Image) -> tuple[float, float, float] | None:
+    """How much red, green and blue a video has to gain to look like the frame it was started from. None when they are
+    alike, or when they show different things, so there is nothing to compare."""
+    a, b = (im.convert("RGB").resize((64, 64), Image.Resampling.BOX) for im in (given, made))
+    was, now = ImageStat.Stat(a).mean, ImageStat.Stat(b).mean
+    if min(was) < 4 or min(now) < 4:
+        return None  # Nearly black: a tiny difference would become a huge gain.
+    gain = tuple(min(1.2, max(0.84, x / y)) for x, y in zip(was, now, strict=True))
+    if max(abs(k - 1) for k in gain) < 0.008:
+        return None
+    apart = ImageStat.Stat(ImageChops.difference(a, tint(b, gain))).mean
+    return gain if max(apart) < 20 else None
+
+
+def tint(im: Image.Image, gain: tuple[float, ...]) -> Image.Image:
+    return im.convert("RGB").point([min(255, round(v * k)) for k in gain for v in range(256)])
+
+
+async def tint_video(video: bytes, gain: tuple[float, ...]) -> bytes:
+    """The same video with this much more red, green and blue. The sound stays."""
+    with Room() as r:
+        (r / "v").write_bytes(video)
+        look = ":".join(f"{c}='clip(val*{k:.4f},0,maxval)'" for c, k in zip("rgb", gain, strict=True))
+        await ffmpeg(
+            "-i", "v", "-map", "0:v", "-map", "0:a?", "-c:a", "copy", "-vf",
+            f"scale=in_color_matrix=bt709:in_range=tv,format=gbrp10le,lutrgb={look},scale=out_color_matrix=bt709:out_range=tv",
+            *PRORES, "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "o.mov", cwd=r,
+        )  # fmt: skip
         return (r / "o.mov").read_bytes()
 
 

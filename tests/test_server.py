@@ -626,6 +626,20 @@ def test_every_picture_of_a_person_stays_large():
     assert pics.person_sheet([card()], 9_000_000).size == (1216, 1600), "never drawn larger than it is"
 
 
+async def test_a_part_that_came_out_darker_is_corrected():
+    """Each part of a long video starts from the last frame of the one before, so darker skin would add up."""
+    given = picture(320, 192, "#c89678")
+    given = pics.opened(given).convert("RGB")
+    dark = pics.tint(given, (0.93, 0.92, 0.91))
+    gain = pics.drift(given, dark)
+    assert gain and all(1.05 < k < 1.12 for k in gain)
+    assert pics.drift(given, given) is None, "nothing to correct"
+    assert pics.drift(given, Image.new("RGB", (320, 192), (0, 0, 0))) is None
+    half = Image.new("RGB", (320, 192), (250, 250, 250))
+    half.paste((10, 10, 10), (0, 0, 160, 192))
+    assert pics.drift(half, half.transpose(Image.Transpose.FLIP_LEFT_RIGHT)) is None, "another picture"
+
+
 def test_a_long_h3_shot_keeps_to_its_seconds():
     """Every part gives the frames of its own seconds, so later moments and words are not late."""
     assert flows.h3_share([4, 4, 4]) == [96, 97, 97] and flows.h3_share([5]) == [120]
@@ -691,6 +705,35 @@ def test_one_install_brings_several_models_together_and_shared_files_once(monkey
     assert all(f.here() for f in files) and {w["model"] for w in said if w.get("ready")} == {"a", "b"}
     assert web.MODEL.match("/v1/models/h3,aura,train-h3")[1] == "h3,aura,train-h3"
     assert not web.MODEL.match("/v1/models/h3,../x")
+
+
+def test_uninstall_deletes_only_what_no_other_model_needs(monkeypatch, tmp_path):
+    sha = hashlib.sha256(b"x").hexdigest()
+    monkeypatch.setitem(catalog.PINS, "t/t", {"rev": "r", "files": {f"f{n}": [1, sha] for n in range(4)}})
+    monkeypatch.setattr(catalog, "MODELS", tmp_path)
+    monkeypatch.setattr(catalog, "BIG", tmp_path)
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    f0, f1, f2, f3 = (catalog.File("t/t", f"f{n}", "unet") for n in range(4))
+    repo = catalog.Repo("o/r", 2.0)
+    a = catalog.Model("a", "A", "", "", "", "yes", (f0, f1, repo))
+    b = catalog.Model("b", "B", "", "", "", "yes", (f1, f2))
+    d = catalog.Model("d", "D", "", "", "", "yes", (f0, f3))  # f3 never came, so D is not installed.
+    monkeypatch.setattr(catalog, "ALL", [a, b, d])
+    (tmp_path / "unet").mkdir()
+    for x in (f0, f1, f2):
+        x.full.write_bytes(b"x")
+    mine = tmp_path / "unet" / "my-own.safetensors"
+    mine.write_bytes(b"x")
+    folder = tmp_path / "hf" / "hub" / "models--o--r"
+    folder.mkdir(parents=True)
+    repo.mark.parent.mkdir(parents=True)
+    repo.mark.write_text("x")
+    assert catalog.owned(a)[0] == [f0, repo] and catalog.owned(a)[2] == ["B"]
+    assert catalog.owned(a, coming=["d"])[0] == [repo], "a model on its way needs its files too"
+    assert catalog.uninstall(a) > 2
+    assert not a.here() and not f0.here() and not folder.exists() and b.here() and mine.exists()
+    catalog.uninstall(b)
+    assert not f1.here() and not f2.here() and mine.exists()
 
 
 def test_pack_keeps_the_numbers():

@@ -54,7 +54,7 @@ The first installation downloads up to 350 GB. If it stops, start it again and i
 
 Or set up only the server, and install the models from Xora: `bash install.sh none` brings the tools, Python and ComfyUI, without models. Start it, connect it in Xora, and use the boxes on the Engines screen: each box (pictures with Qwen, with Turbo, with FLUX.2 klein, videos with H3, with Wan, 3D, voices) lists the models it needs and the extras it can add, and installs them with one click. The models of one click download together, six files at a time, and each file is checked while the next ones already come. Files that two boxes share come once.
 
-To try Xora with less, name the models: `bash install.sh qwen angles light aura h3 real` needs about 130 GB. FLUX.2 klein is left out of a full installation for now, because Qwen-Image-Edit makes the stills. Add it later with `bash install.sh flux`. `bash install.sh --list` shows all names and sizes. You can add the others later, here or with **Install** on the Engines screen.
+To try Xora with less, name the models: `bash install.sh qwen angles light aura h3 real` needs about 130 GB. FLUX.2 klein is left out of a full installation for now, because Qwen-Image-Edit makes the stills. Add it later with `bash install.sh flux`. `bash install.sh --list` shows all names and sizes. You can add the others later, here or with **Install** on the Engines screen, and take them off the disk with **Uninstall** there.
 
 ## 4. Connect Xora
 
@@ -142,7 +142,7 @@ Check that your results are in Xora, then **delete** the server. A stopped serve
 | `angles` | Multiple-Angles add-on | 96 camera positions of a place | Apache 2.0 | Yes |
 | `light` | Qwen light add-ons | Matches the light on people to the place | Apache 2.0 | Yes |
 | `h3` | MiniMax H3 | Video with sound | MiniMax community | With limits: up to US$20 million yearly revenue, not in the US, EU, UK or South Korea |
-| `real` | H3 Realism People | Natural skin in H3 videos | MiniMax community | Same as H3 |
+| `real` | H3 Realism People | Film look for people in H3 videos. Optional, off unless `XORA_H3_REAL` is set | MiniMax community | Same as H3 |
 | `wan` | Wan 2.2, compressed | Video, second engine | Apache 2.0 | Yes |
 | `wanf` | Wan 2.2, full size | Video on cards with 80 GB | Apache 2.0 | Yes |
 | `talk` | InfiniteTalk | Lip-sync | Apache 2.0 | Yes |
@@ -233,6 +233,7 @@ Put these in front of the command, for example `XORA_PORT=9000 bash start.sh`.
 | `XORA_BIG` | Folder for models and programs | `big` in this folder. If this folder is outside `/workspace` and that disk exists: `/workspace/xora` |
 | `XORA_RAM` | Memory folder for jobs | `/dev/shm/xora` |
 | `XORA_QUALITY` | `best`, or `fast` for drafts | `best` |
+| `XORA_H3_REAL` | How strongly the `real` add-on works in H3 videos, 0 to 1. It can make skin darker than in your pictures. Try `0.4` first | `0` (off) |
 | `XORA_QWEN` | `2.1` draws Qwen pictures with Qwen-Image-2.1 Turbo. When `qwen21` is missing, the server installs it in the background first | `2511` |
 | `XORA_INSTALL` | Engines the server installs by itself at start, in the background, separated by commas. It checks the free disk first. `trainer` means all three training kits. `none` installs nothing | `train-h3` (the training kit for MiniMax H3) |
 | `XORA_FETCH_AT_ONCE` | How many model files download at the same time, across all models of one install. Checking them runs beside it. Lower it if the server's disk or line is slow | `6` |

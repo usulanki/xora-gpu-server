@@ -15,7 +15,7 @@ from . import catalog as c
 from . import community, flows, helpers, pics, train, words
 from .comfy import Comfy, Failed, Flow, put
 from .faces import EYES, SAME, array
-from .settings import BEST, QWEN21, small
+from .settings import BEST, H3_REALISM, QWEN21, small
 
 # People are drawn in whole blocks of 32 pixels, the way H3 reads them, so H3 never has to resize them.
 FACE_SIZE, BODY_SIZE, PORTRAIT_SIZE, VIEW_SIZE = (960, 1152), (800, 1536), (928, 1152), (1664, 928)
@@ -1241,8 +1241,8 @@ async def video_h3(w: Work, p: dict, seed: int, sec: float, real: bool, top: flo
         if name in names:
             more.append(f"<Subject {names.index(name) + 1}> is {x['name']}.")
     lead = ""
-    if real and c.have("real"):
-        loras.append((c.H3_REAL.name, 0.7))
+    if real and H3_REALISM and c.have("real"):
+        loras.append((c.H3_REAL.name, H3_REALISM))
         lead = "r34l1sm "
     # A long shot may come in parts, each with its own moments. Each part starts from the last frame of the one
     # before, and is handed over as soon as it is made, so Xora shows the video while the rest is still coming.
@@ -1264,11 +1264,15 @@ async def video_h3(w: Work, p: dict, seed: int, sec: float, real: bool, top: flo
             fast, end=keep[i] if i < n - 1 else 0,
         )  # fmt: skip
         got = await w.run(flow)
-        made.append(got["out"][0])
+        part, end = got["out"][0], pics.rgb(got["end"][0]) if i < n - 1 else None
+        # A part that came out darker than the frame it started from would make the next one darker still.
+        gain = pics.drift(frame, pics.rgb(got["start"][0])) if frame else None
+        if gain:
+            part, end = await pics.tint_video(part, gain), end and pics.tint(end, gain)
+        made.append(part)
         if n > 1:
-            w.offer(await pics.preview(got["out"][0], after=i > 0, keep=keep[i]))
-        if i < n - 1:
-            frame = pics.rgb(got["end"][0])
+            w.offer(await pics.preview(part, after=i > 0, keep=keep[i]))
+        frame = end
     return await pics.join(made, 24, sound, keep)
 
 

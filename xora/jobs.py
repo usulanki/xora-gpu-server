@@ -115,6 +115,16 @@ class Jobs:
         self.now: tuple[Job, asyncio.Task] | None = None
         self.tasks: list[asyncio.Task] = []
 
+    def busy(self) -> bool:
+        """Is anything running, waiting, or on its way here?"""
+        return bool(self.now) or any(j.state in ("receiving", "waiting", "running") for j in self.all.values())
+
+    async def let_go(self) -> None:
+        """Takes the models out of memory, so that deleted files really give their space back."""
+        self.last = ""
+        with contextlib.suppress(Exception):
+            await self.comfy.free()
+
     # ---------- The queue ----------
     def open(self) -> None:
         self.tasks = [asyncio.create_task(self._work()), asyncio.create_task(self._tidy())]
