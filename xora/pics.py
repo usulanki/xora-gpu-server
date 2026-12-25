@@ -112,6 +112,21 @@ def side_by_side(images: list[Image.Image], height: int = 1024) -> Image.Image:
     return sheet
 
 
+def person_sheet(images: list[Image.Image], each: int) -> Image.Image:
+    """All pictures of one person on one sheet, each as large as if it went alone with `each` pixels. More than four
+    go in two rows, since H3 does not know very wide pictures."""
+    if len(images) == 1:
+        return shrink(images[0], each)
+    half = len(images) if len(images) <= 4 else (len(images) + 1) // 2
+    rows = [side_by_side(r, sheet_height(r, each * len(r))) for r in (images[:half], images[half:]) if r]
+    if len(rows) == 1:
+        return rows[0]
+    sheet = Image.new("RGB", (max(r.width for r in rows), sum(r.height for r in rows) + 16), (255, 255, 255))
+    sheet.paste(rows[0], (0, 0))
+    sheet.paste(rows[1], (0, rows[0].height + 16))
+    return sheet
+
+
 def snap(w: float, h: float, step: int = 16, pixels: int | None = None) -> tuple[int, int]:
     """A size the models accept, close to this shape and, if given, this many pixels."""
     k = (pixels / (w * h)) ** 0.5 if pixels else 1

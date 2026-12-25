@@ -1209,13 +1209,13 @@ async def video_h3(w: Work, p: dict, seed: int, sec: float, real: bool, top: flo
     refs = [r for r in p.get("refs", []) if r["role"] in w.files]
     # Xora numbers the people first and the place after them. Every person becomes one sheet of face and body.
     names = list(dict.fromkeys(r["name"] for r in refs if r["what"] in ("body", "face")))
-    # H3 shrinks every reference to the pixels of the video ("match"). The sheets are made at exactly that size, with
-    # a better resize than the model's own, and never larger, so no detail is drawn that H3 throws away.
-    area = size[0] * size[1]
+    # Every picture gets its own share of pixels, also on a sheet with others: skin and hair need a large face.
+    # They cost little beside the video itself, but many pictures share what the card can hold.
+    each = min(2_000_000, (8_000_000 if w.vram < 32 else 16_000_000) // max(1, len(refs)))
     for name in names:
         own = [w.pic(r["role"]) for kind in ("face", "body") for r in refs if r["name"] == name and r["what"] == kind]
-        sheets.append(pics.side_by_side(own, pics.sheet_height(own, area)))
-    sheets += [pics.shrink(w.pic(r["role"]), area) for r in refs if r["what"] not in ("body", "face")]
+        sheets.append(pics.person_sheet(own, each))
+    sheets += [pics.shrink(w.pic(r["role"]), each) for r in refs if r["what"] not in ("body", "face")]
     voices, more = [], []
     for i, v in enumerate(p.get("voices", [])[:3]):
         if v["role"] in w.files:

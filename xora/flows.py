@@ -223,7 +223,8 @@ def h3(
         more |= {f"ref_audios.ref_audio_{i}": g("LoadAudio", audio=a) for i, a in enumerate(voices[:3])}
         start = g(
             "MiniMaxH3ReferenceToVideo", more, clip=clip, vae=v, audio_vae=ear, prompt=prompt,
-            ref_image_size="match", **size,
+            # The pictures come at the size they should have: "match" would shrink a whole sheet to one video frame.
+            ref_image_size="max", **size,
         )  # fmt: skip
         hints, latent = start, start[1]
         for name, frame in ((first, 0), (last, -1)):

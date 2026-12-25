@@ -615,6 +615,16 @@ async def test_real_still(pc: Pc):
 
 
 # ---------- Small parts ----------
+def test_every_picture_of_a_person_stays_large():
+    """On a sheet with others a picture keeps the pixels it would have alone, so skin and hair stay readable."""
+    card = lambda: Image.new("RGB", (1216, 1600), (90, 90, 90))  # noqa: E731
+    for n, across, down in ((1, 1, 1), (2, 2, 1), (4, 4, 1), (5, 3, 2), (8, 4, 2)):
+        im = pics.person_sheet([card() for _ in range(n)], 1_000_000)
+        one = (im.width / across) * (im.height / down)
+        assert 0.93e6 < one < 1.06e6, (n, im.size)
+    assert pics.person_sheet([card()], 9_000_000).size == (1216, 1600), "never drawn larger than it is"
+
+
 def test_a_long_h3_shot_keeps_to_its_seconds():
     """Every part gives the frames of its own seconds, so later moments and words are not late."""
     assert flows.h3_share([4, 4, 4]) == [96, 97, 97] and flows.h3_share([5]) == [120]
