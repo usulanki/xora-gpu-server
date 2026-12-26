@@ -188,17 +188,52 @@ def with_swap(style: str) -> bool:
     return BEST and style in words.REAL and c.have("swap")
 
 
-async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], change: str) -> None:
+async def read_body(w: Work, photos: list[Image.Image]) -> str:
+    """What the body in the photos is like, part by part. Nothing when it cannot be read: the photos still lead."""
+    if not photos or not c.have("writer"):
+        return ""
+    try:
+        return words.body_read(await ask(w, words.READ_BODY, photos[:5], 700))
+    except Failed:
+        return ""
+
+
+async def true_body(w: Work, real: Image.Image, draw: Callable, tries: int) -> Image.Image:
+    """Draws a front body and compares it with the real one, part by part. Where a part is wrong, it is drawn again with
+    that said, and the closest drawing is kept. `draw` takes the words to add and what to add to the seed."""
+    best, wrong, fix = None, 99, ""
+    for n in range(tries if c.have("writer") else 1):
+        im = await draw(fix, n * 977)
+        if not c.have("writer"):
+            return im
+        try:
+            off = words.body_off(await ask(w, words.CHECK_BODY, [real, im], 400))
+        except Failed:
+            return best or im
+        if len(off) < wrong:
+            best, wrong = im, len(off)
+        if not off:
+            break
+        fix = words.body_fix(off)
+    assert best
+    return best
+
+
+async def card_set(
+    w: Work, source: dict[str, Image.Image], own: set[str], change: str, kept: dict[str, Image.Image] | None = None
+) -> None:
     """The whole card: 8 faces, 5 bodies, 4 expressions, 4 close-ups and a portrait.
 
     `source` holds pictures of the person by card key, `own` the keys that are real photos of the user.
+    `kept`: the face pictures of the card there is. They stay as they are, and only the body and the cover are drawn.
     """
+    kept = kept or {}
     p, seed = w.params, seed_of(w)
     style, about = p["style"], words.person(p)
     # No jewellery or accessories from the photos. Only accessories chosen from the shop are worn, put on later.
     chosen = bool([x for x in p.get("items") or [] if x["layer"] == "Accessories"]) and not change
     look = f"{words.style(style)} {words.ONLY_CHOSEN if chosen else words.BARE} {words.CARD}"
-    done: dict[str, Image.Image] = {}
+    done: dict[str, Image.Image] = dict(kept)
     # The real front face photo is the best start there is. It only gets the plain background, so the face is exactly
     # the person's. Every other picture is drawn new from it: the other photos are references, never the card itself.
     untouched = style in words.REAL and not p["note"].strip() and not change and "f1" in own
@@ -213,7 +248,15 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
         first += "the same person, age, pose, framing, light and background. "
     else:
         first = "Make a character reference picture of the person in image 1. Keep the same face, age, skin and hair. "
-    w.part(14, 24, "Building the front face and body")
+    # The user's body photos are read part by part, and every body picture is told what they show.
+    real_body = source["b1"] if "b1" in own and not change else None
+    build, halves = "", None
+    if real_body is not None:
+        w.part(14, 16, "Reading the body photos")
+        halves = await think(pics.body_halves, real_body, await w.cut(real_body))
+        build = await read_body(w, [real_body, halves, *(source[k] for k in sorted(own) if k[0] == "b" and k != "b1")])
+    shape = " ".join(x for x in (words.SHAPE, build) if x)
+    w.part(16, 24, "Building the front face and body")
     for key in ("f1", "b1"):
         if key not in done:
             refs = [source[key]] + ([done["f1"]] if key == "b1" else [])
@@ -221,8 +264,16 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
             ask = f"{first}{same}"
             if key == "b1" and key in own and not change:
                 ask = words.BODY_ONLY
-            shape = f" {words.SHAPE}" if key == "b1" else ""
-            done[key] = await w.qwen(f"{ask}{words.VIEWS[key]}.{shape} {about} {look}", refs, sizes(key), seed, full=True)
+                refs.append(halves)
+            said = f"{ask}{words.VIEWS[key]}.{f' {shape}' if key == 'b1' else ''}"
+
+            async def first_draw(fix: str, more: int, said=said, refs=refs, key=key) -> Image.Image:
+                return await w.qwen(f"{said}{fix} {about} {look}", refs, sizes(key), seed + more, full=True)
+
+            if key == "b1" and real_body is not None:
+                done[key] = await true_body(w, real_body, first_draw, 3)
+            else:
+                done[key] = await first_draw("", 0)
     # What the person looks like from now on. After a change it is the new face, not the old one.
     # The user's own face photos show the real person from more sides, so new views are checked against all of them.
     faces = [real or done["f1"]] + ([source[k] for k in sorted(own) if k[0] == "f" and k != "f1"] if untouched else [])
@@ -261,12 +312,18 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
                 )
             else:
                 ask = f"Dress the person in image 1. {pieces}"
-            done["b1"] = await w.qwen(
+            said = (
                 f"{ask} Copy the cut, colour, pattern and fabric of each piece exactly, with natural folds and a good fit. "
                 "The person keeps the same face, hair, body shape, pose and framing"
-                f"{', and everything else they wear' if g else ''}. {words.SHAPE} {words.VIEWS['b1']}. {about} {look}",
-                [done["b1"], *(w.pic(x["role"]) for x in group)], sizes("b1"), seed + 5 + g, full=True,
-            )  # fmt: skip
+                f"{', and everything else they wear' if g else ''}. {shape} {words.VIEWS['b1']}."
+            )
+            refs = [done["b1"], *(w.pic(x["role"]) for x in group)]
+
+            async def dress(fix: str, more: int, said=said, refs=refs, g=g) -> Image.Image:
+                return await w.qwen(f"{said}{fix} {about} {look}", refs, sizes("b1"), seed + 5 + g + more, full=True)
+
+            # New clothes often come with a slimmer body, so the dressed body is compared with the one before it.
+            done["b1"] = await true_body(w, done["b1"], dress, 2) if real_body is not None else await dress("", 0)
         done["b1"], _ = await true_face(w, done["b1"], known, identity)
     # Head-and-chest pictures show the outermost piece on the upper body. They get its own shop picture, not only the
     # dressed body, where it is small: from the body alone, the face pictures kept the top of the photos. Without a
@@ -280,7 +337,7 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
         "Only what is worn changes: the face, expression, hair, skin, pose, framing, light and background stay exactly "
         f"as in image 1. {words.VIEWS['f1']}. {about} {look}"
     )
-    if dressed:
+    if dressed and not kept:
         w.part(30, 32, "Dressing the front face")
         refs = [done["f1"], top_pic, done["b1"]] if top_pic else [done["f1"], done["b1"]]
         shows = (f"Image 2 is a {top['name']}. Image 3" if top else "Image 2") + " shows the same person as image 1 in "
@@ -293,7 +350,7 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
         )  # fmt: skip
     # Jewellery and accessories go onto the front face from their own shop pictures, two at a time: on the full body
     # they are too small to carry over. Every other face picture copies them from the front face.
-    accs = [x for x in wear if x["layer"] == "Accessories"] if dressed else []
+    accs = [x for x in wear if x["layer"] == "Accessories"] if dressed and not kept else []
     pairs = [accs[i : i + 2] for i in range(0, len(accs), 2)]
     for g, pair in enumerate(pairs):
         w.part(32 + 2 * g / len(pairs), 32 + 2 * (g + 1) / len(pairs), "Adding the accessories")
@@ -312,7 +369,7 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
         else ""
     )
     scores: list[float] = []
-    todo = [k for k in words.VIEWS if k not in done]
+    todo = [k for k in words.VIEWS if k not in done and (not kept or k[0] == "b")]
     for i, key in enumerate(todo):
         name = {"f": "face views", "b": "body views", "x": "expressions", "d": "close-ups"}[key[0]]
         low = 34 if dressed else 24
@@ -370,8 +427,11 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
             )  # fmt: skip
         elif under and key[0] in "fx":
             ask += f" The person wears {under}, not the top of any other image."
-        shape = f" {words.SHAPE}" if key[0] == "b" else ""
-        im, score = await draw_person(w, key, f"{ask}{shape} {about} {look}", refs, known, identity, seed + i + 1)
+        # The sides of the body get all the steps too: in the quick mode they lost the build of the front.
+        body = key[0] == "b"
+        im, score = await draw_person(
+            w, key, f"{ask}{f' {shape}' if body else ''} {about} {look}", refs, known, identity, seed + i + 1, full=body
+        )
         done[key] = im
         if key in words.FACES and len(known):
             scores.append(score)
@@ -385,7 +445,8 @@ async def card_set(w: Work, source: dict[str, Image.Image], own: set[str], chang
         [done["f1"], done["b1"]], known, identity, seed + 99, full=True,
     )  # fmt: skip
     for key, im in done.items():
-        w.give(key, im)
+        if key not in kept:
+            w.give(key, im)
     w.give("portrait", pics.fit(portrait, *PORTRAIT_SIZE, top=True))
     if scores:
         mean = float(np.mean(scores))
@@ -413,7 +474,9 @@ async def cards(w: Work) -> None:
                 source[key] = pics.head_crop(source[key], found[0].box, FACE_SIZE)
     if own and c.have("aura"):
         await same_person(w, {k: source[k] for k in own})
-    await card_set(w, source, own, "")
+    # Only a new body: the face pictures of the card come along and are not drawn again.
+    kept = {k: im for k, im in source.items() if k[0] != "b"} if w.params.get("part") == "body" else None
+    await card_set(w, source, own, "", kept)
 
 
 async def same_person(w: Work, photos: dict[str, Image.Image]) -> None:
@@ -881,6 +944,7 @@ async def image(w: Work) -> None:
     p, seed = w.params, seed_of(w)
     n, size, style = p["count"], (p["width"], p["height"]), words.style_in(p["prompt"])
     quality = p.get("quality", "auto")
+    avoid = words.avoid(style, str(p.get("avoid") or ""))
     pictures = [w.pic(r) for r in w.many("pic-")]
     finish = c.have("detail") and (quality == "high" or (quality == "auto" and BEST and style in words.REAL))
     low = 70 if finish else 98
@@ -904,7 +968,7 @@ async def image(w: Work) -> None:
                 bx, by = max(16, round(pw * sx)), max(16, round(ph * sy))
                 box = ((work[0] - bx) // 2, (work[1] - by) // 2, bx, by)
                 canvas = pics.padded(last, *work, box)
-                made = await w.qwen(f"{words.extend(wish)}\n{words.style(style)}", [canvas], work, seed + i + k, full=quality != "medium", steps=25 if quality == "average" else 40, avoid=words.avoid(style))
+                made = await w.qwen(f"{words.extend(wish)}\n{words.style(style)}", [canvas], work, seed + i + k, full=quality != "medium", steps=25 if quality == "average" else 40, avoid=avoid)
                 last, _ = pics.keep_middle(made.resize(work), last, box)
             w.out[f"pic-{i}.webp"] = pics.webp(last)
         pictures = []
@@ -914,7 +978,7 @@ async def image(w: Work) -> None:
         if w.model == "flux":
             im = await w.draw(flows.klein(prompt, [w.lay(x) for x in pictures], *size, seed + i))
         else:
-            im = await w.qwen(prompt, pictures[:3], size, seed + i, full=quality != "medium", steps=25 if quality == "average" else 40, avoid=words.avoid(style))
+            im = await w.qwen(prompt, pictures[:3], size, seed + i, full=quality != "medium", steps=25 if quality == "average" else 40, avoid=avoid)
         w.out[f"pic-{i}.webp"] = pics.webp(im)
     if finish:
         for i in range(n):

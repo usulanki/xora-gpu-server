@@ -85,6 +85,23 @@ def head_crop(im: Image.Image, box, shape: tuple[int, int]) -> Image.Image:
     return im.crop((round(left), round(top), round(right), round(bottom)))
 
 
+def body_halves(im: Image.Image, mask: Image.Image) -> Image.Image:
+    """The body in the photo, large: the upper half on the left, the lower half on the right, a little of the middle on
+    both. In a photo of the whole person the hands, chest and legs are small, and picture models then make them up."""
+    mask = mask.convert("L").resize(im.size, Image.Resampling.LANCZOS)
+    x0, y0, x1, y1 = mask.point(lambda v: 255 if v > 40 else 0).getbbox() or (0, 0, *im.size)
+    base = Image.new("RGB", im.size, GREY)
+    base.paste(im, (0, 0), mask)
+    pad = round(0.03 * (y1 - y0))
+    x0, x1, half = max(0, x0 - pad), min(im.width, x1 + pad), max(1, round((y1 - y0) * 0.55))
+    parts = [base.crop((x0, y0, x1, y0 + half)), base.crop((x0, y1 - half, x1, y1))]
+    parts = [ImageOps.contain(x, (900, 1100), Image.Resampling.LANCZOS) for x in parts]
+    sheet = Image.new("RGB", (sum(x.width for x in parts) + 24, max(x.height for x in parts)), GREY)
+    sheet.paste(parts[0], (0, 0))
+    sheet.paste(parts[1], (parts[0].width + 24, 0))
+    return sheet
+
+
 def shrink(im: Image.Image, pixels: int) -> Image.Image:
     """The picture with at most this many pixels, same shape. A smaller one stays as it is."""
     if im.width * im.height <= pixels:

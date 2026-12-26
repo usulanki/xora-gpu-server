@@ -43,15 +43,66 @@ BODY = f"The whole body from head to feet, {STAND}, the feet in the picture"
 SHAPE = (
     "Keep the body shape exactly as it is: the same weight and build, the same width of the shoulders, chest, "
     "waist, belly, hips, thighs and arms in proportion to the height. Do not make the person thinner, slimmer, "
-    "taller, longer-legged or more muscular."
+    "taller, longer-legged or more muscular. The chest, the arms and hands, and the legs keep their own real size and "
+    "shape."
 )
 # Body photos show the body only, from the neck down, often with no head at all. The head comes from the face.
 BODY_ONLY = (
     "Make a character reference picture of one whole person. Image 1 shows the body: take only the body from the neck "
     "down from it, exactly: the build, proportions, skin, clothes and shoes. It may show no head. Image 2 is the face: "
     "take the head, face, hair and skin tone only from it. Join them naturally, with a head in proportion to the body. "
+    "Image 3 shows the same body as image 1 again, enlarged: its upper half on the left, its lower half on the right. "
+    "Copy every part from it as it really is: the chest with its own size and shape, the arms with their own thickness, "
+    "the hands with their own size, fingers and nails, the hips and thighs with their own fullness, the knees, calves "
+    "and feet with their own shape and length. Do not replace any part with an ideal one. Image 3 is only for looking "
+    "closely: draw one person once, never two halves. "
     f"Whatever the pose in image 1, the person is {STAND}. {SHAPE} "
 )
+# The parts of the body that are read from the photos and compared with every front body that is drawn.
+BODY_PARTS = (
+    "neck", "shoulders", "upper arms", "forearms", "hands", "chest", "waist", "belly", "hips", "thighs", "knees", "calves",
+    "feet", "leg length compared with the torso",
+)  # fmt: skip
+READ_BODY = (
+    "These photos show the body of one adult person, perhaps without the head. Describe the build for a costume maker who "
+    "has never seen them. Look through the clothes at how they fall, and judge every part against the height of the "
+    "person, not against an ideal figure. Say plainly when a part is wide, full, soft, thick, short, narrow or thin. "
+    "Say nothing about clothes, pose, face, hair, skin tone or background. Answer with JSON only, 3 to 10 words for each: {"
+    + ", ".join(f'"{x}": "..."' for x in (*BODY_PARTS, "overall build", "marks, scars and tattoos, and where"))
+    + "}. Where a part cannot be seen, write an empty text."
+)
+CHECK_BODY = (
+    "Image 1 is the real body of a person. Image 2 is a drawing that must have exactly the same body. Compare each part in "
+    "proportion to the height. Pay no attention to pose, head, framing, light or clothes. Answer with JSON only: {"
+    + ", ".join(f'"{x}": "same"' for x in BODY_PARTS)
+    + '}. Write "same", or what the part is in image 2 compared with image 1: "thinner", "wider", "shorter" or "longer". '
+    'Only write a difference that is clear to see. Where a part cannot be seen in both, write "same".'
+)
+WRONG = {"thinner": "wider and fuller", "wider": "narrower", "shorter": "longer", "longer": "shorter"}
+
+
+def body_read(got: object) -> str:
+    """The reading of the photos, as words for every body picture."""
+    if not isinstance(got, dict):
+        return ""
+    known = (*BODY_PARTS, "overall build", "marks, scars and tattoos, and where")
+    said = [(k, " ".join(str(got.get(k) or "").split()).strip(" .")[:90]) for k in known]
+    said = [(k.removesuffix(", and where"), v) for k, v in said if v and v.lower() not in ("none", "n/a", "unknown", "...")]
+    return f"This is the person's real body, part by part: {'; '.join(f'{k}: {v}' for k, v in said)}." if said else ""
+
+
+def body_off(got: object) -> dict[str, str]:
+    """The parts of a drawn body that differ from the real one, and how."""
+    if not isinstance(got, dict):
+        return {}
+    return {k: v for k in BODY_PARTS if (v := str(got.get(k, "")).strip().lower()) in WRONG}
+
+
+def body_fix(off: dict[str, str]) -> str:
+    parts = "; ".join(f"the {k} {'are' if k.endswith('s') else 'is'} {WRONG[v]}" for k, v in off.items())
+    return f" An earlier drawing got the body wrong. In this one, compared with that drawing: {parts}." if off else ""
+
+
 BODY_SIDE = (
     "Image 1 shows this side of the body, from the neck down, perhaps without a head. Image 2 is the whole person, "
     "image 3 the face. Draw the whole person from head to feet, turned to the same side as in image 1 but "
@@ -190,9 +241,10 @@ def style(name: str) -> str:
     return LOOKS.get(name, LOOKS["Cinematic"])
 
 
-def avoid(name: str) -> str:
-    """The words a picture in this style stays away from. Drawn styles may be as smooth as they like."""
-    return AVOID if name in REAL else " "
+def avoid(name: str, more: str = "") -> str:
+    """The words a picture in this style stays away from. Drawn styles may be as smooth as they like. `more`: what this
+    picture stays away from in any style."""
+    return "，".join(x for x in (AVOID if name in REAL else "", more.strip()) if x) or " "
 
 
 def style_in(prompt: str) -> str:
@@ -236,5 +288,6 @@ def extend(wish: str) -> str:
         "blurred border with more of the same scene, continuing every line, surface, shadow and object naturally out "
         "to the new edges, as if the camera had always seen this much. Keep every character consistent: where a "
         "person reaches past the old edge, continue the same body, clothes and pose, and anyone new matches the "
-        "scene. Never change a face. No frame, no border, no blur, no seams, no repeated objects or people." + more
+        "scene. Every body in the new parts is complete, with its limbs, hands and feet correctly formed and joined. "
+        "Never change a face. No frame, no border, no blur, no seams, no repeated objects or people." + more
     )

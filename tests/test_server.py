@@ -295,6 +295,10 @@ async def test_people(pc: Pc):
     assert pics.opened(got["f1.webp"]).size == (960, 1152) and pics.opened(got["b1.webp"]).size == (800, 1536)
     assert pics.opened(got["d1.webp"]).size == (1024, 1024) and pics.opened(got["portrait.webp"]).size == (928, 1152)
     cards = {f"card-{k}": got[f"{k}.webp"] for k in ("f1", "f2", "b1", "b2", "x1")}
+    # A new body only: the face pictures come along and do not come back.
+    new_body = {"photo-b1": body, **{f"card-{k}": got[f"{k}.webp"] for k in ("f1", "f2", "x1", "d1")}}
+    again, _ = await pc.do("cards", "qwen", {**WHO, "part": "body"}, new_body)
+    assert set(again) == {*(f"b{n}.webp" for n in range(1, 6)), "portrait.webp"}
     change = {**WHO, "ask": "short red hair", "scope": "Hair", "only": []}
     assert set((await pc.do("edit", "qwen", change, cards))[0]) == {f"{k}.webp" for k in CARD}
     assert set((await pc.do("edit", "qwen", {**change, "only": ["f2", "b2"]}, cards))[0]) == {"f2.webp", "b2.webp"}
