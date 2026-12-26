@@ -49,8 +49,8 @@ SHAPE = (
 # Body photos show the body only, from the neck down, often with no head at all. The head comes from the face.
 BODY_ONLY = (
     "Make a character reference picture of one whole person. Image 1 shows the body: take only the body from the neck "
-    "down from it, exactly: the build, proportions, skin, clothes and shoes. It may show no head. Image 2 is the face: "
-    "take the head, face, hair and skin tone only from it. Join them naturally, with a head in proportion to the body. "
+    "down from it, exactly: the build, proportions, skin with its texture and marks, clothes and shoes. It may show no head. Image 2 is the face: "
+    "take the head, face, hair and the overall skin tone from it. Join them naturally, with a head in proportion to the body. "
     "Image 3 shows the same body as image 1 again, enlarged: its upper half on the left, its lower half on the right. "
     "Copy every part from it as it really is: the chest with its own size and shape, the arms with their own thickness, "
     "the hands with their own size, fingers and nails, the hips and thighs with their own fullness, the knees, calves "
@@ -63,12 +63,20 @@ BODY_PARTS = (
     "neck", "shoulders", "upper arms", "forearms", "hands", "chest", "waist", "belly", "hips", "thighs", "knees", "calves",
     "feet", "leg length compared with the torso",
 )  # fmt: skip
+SKIN_SEEN = "skin surface: texture, freckles, moles, body hair, veins, tan lines"
+MARKS_SEEN = "marks, scars and tattoos, and where"
+# The body's own skin on every body picture. Its tone follows the face, so that the head and the body are one person.
+SAME_SKIN = (
+    "The skin is this person's real skin, as in the photos of the body: the same texture, freckles, moles, fine hair, veins, "
+    "lines, scars and tattoos, each in its own place, natural and unretouched, never smoothed, lightened or darkened. "
+    "Its overall tone matches the face and neck, with no visible edge between them."
+)
 READ_BODY = (
     "These photos show the body of one adult person, perhaps without the head. Describe the build for a costume maker who "
     "has never seen them. Look through the clothes at how they fall, and judge every part against the height of the "
     "person, not against an ideal figure. Say plainly when a part is wide, full, soft, thick, short, narrow or thin. "
-    "Say nothing about clothes, pose, face, hair, skin tone or background. Answer with JSON only, 3 to 10 words for each: {"
-    + ", ".join(f'"{x}": "..."' for x in (*BODY_PARTS, "overall build", "marks, scars and tattoos, and where"))
+    "Say nothing about clothes, pose, face, hair of the head, skin colour or background. Answer with JSON only, 3 to 10 words for each: {"
+    + ", ".join(f'"{x}": "..."' for x in (*BODY_PARTS, "overall build", SKIN_SEEN, MARKS_SEEN))
     + "}. Where a part cannot be seen, write an empty text."
 )
 CHECK_BODY = (
@@ -81,13 +89,19 @@ CHECK_BODY = (
 WRONG = {"thinner": "wider and fuller", "wider": "narrower", "shorter": "longer", "longer": "shorter"}
 
 
+def check_body(note: str) -> str:
+    """The question for the comparison. What the user asked to be different is not a mistake."""
+    asked = f' These differences are wanted, so write "same" for them: {note.strip().rstrip(".")}.' if note.strip() else ""
+    return CHECK_BODY + asked
+
+
 def body_read(got: object) -> str:
     """The reading of the photos, as words for every body picture."""
     if not isinstance(got, dict):
         return ""
-    known = (*BODY_PARTS, "overall build", "marks, scars and tattoos, and where")
+    known = (*BODY_PARTS, "overall build", SKIN_SEEN, MARKS_SEEN)
     said = [(k, " ".join(str(got.get(k) or "").split()).strip(" .")[:90]) for k in known]
-    said = [(k.removesuffix(", and where"), v) for k, v in said if v and v.lower() not in ("none", "n/a", "unknown", "...")]
+    said = [(k.split(":")[0].removesuffix(", and where"), v) for k, v in said if v and v.lower() not in ("none", "n/a", "unknown", "...")]
     return f"This is the person's real body, part by part: {'; '.join(f'{k}: {v}' for k, v in said)}." if said else ""
 
 
@@ -253,8 +267,10 @@ def style_in(prompt: str) -> str:
 
 
 def person(p: dict) -> str:
-    said = [p.get("about", "").strip(), p.get("note", "").strip()]
-    return " ".join(f"{s.rstrip('.')}." for s in said if s)
+    about, note = p.get("about", "").strip(), p.get("note", "").strip()
+    # The user's own words come over the photos and over the rules about them.
+    asked = f"Follow this exactly, also where it differs from the pictures: {note.rstrip('.')}." if note else ""
+    return " ".join(s for s in (f"{about.rstrip('.')}." if about else "", asked) if s)
 
 
 def view(prompt: str) -> str:

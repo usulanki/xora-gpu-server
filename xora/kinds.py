@@ -207,7 +207,7 @@ async def true_body(w: Work, real: Image.Image, draw: Callable, tries: int) -> I
         if not c.have("writer"):
             return im
         try:
-            off = words.body_off(await ask(w, words.CHECK_BODY, [real, im], 400))
+            off = words.body_off(await ask(w, words.check_body(w.params.get("note") or ""), [real, im], 400))
         except Failed:
             return best or im
         if len(off) < wrong:
@@ -255,7 +255,7 @@ async def card_set(
         w.part(14, 16, "Reading the body photos")
         halves = await think(pics.body_halves, real_body, await w.cut(real_body))
         build = await read_body(w, [real_body, halves, *(source[k] for k in sorted(own) if k[0] == "b" and k != "b1")])
-    shape = " ".join(x for x in (words.SHAPE, build) if x)
+    shape = " ".join(x for x in (words.SHAPE, build, words.SAME_SKIN if real_body is not None else "") if x)
     w.part(16, 24, "Building the front face and body")
     for key in ("f1", "b1"):
         if key not in done:
