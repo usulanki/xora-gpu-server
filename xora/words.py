@@ -71,13 +71,44 @@ SAME_SKIN = (
     "lines, scars and tattoos, each in its own place, natural and unretouched, never smoothed, lightened or darkened. "
     "Its overall tone matches the face and neck, with no visible edge between them."
 )
+# The user's own photo is the picture that is worked on, so the body is the real one and not a new one like it.
+STAYS = (
+    "Everything of the body stays exactly where and as it is in image 1, line for line: the outline, the shoulders, the "
+    "chest, the waist, belly and hips, the arms, the hands with every finger, the thighs, knees, calves and feet, the pose, "
+    "the size in the frame and the skin. Do not redraw, straighten, slim, lengthen or improve the body."
+)
+HEAD_ON = (
+    "Image 1 is a real photo of this person's body on a plain background. Image 2 is their face. Change only the head of "
+    "image 1: {what} the head, face and hair of image 2, facing the camera straight on with a neutral expression, in "
+    "natural proportion to the body and joined at the neck, with the whole head in the picture. " + STAYS + " The "
+    "tone of the skin of the body meets that of the face softly."
+)
+SIDE_ON = (
+    "Image 1 is a real photo of this person's body from this side, on a plain background. Image 2 shows the same person "
+    "from the front in the outfit they wear now, image 3 the face. Change only two things in image 1. The clothes: {worn} "
+    "exactly as in image 2, seen from this side, and nothing of the old clothes. The head: {what} the head and hair of the "
+    "person in images 2 and 3, turned the same way as the body. " + STAYS
+)
+# The face in a full-body picture is small, and picture models make up small faces. So the head is drawn again, large.
+BODY_HEAD = {"b1": "f1", "b2": "f2", "b3": "f3", "b4": "f7", "b5": "f4"}
+HEAD_AGAIN = (
+    "Image 1 is the head and shoulders cut out of a full-body picture. {shows} Draw image 1 again so that the head is exactly "
+    "that person{what}. The head keeps its size, its place, the way it is turned and the light of image 1. The neck, "
+    "shoulders, clothes and plain background stay exactly as they are in image 1. Sharp, with real skin and hair."
+)
+ON_BODY = (
+    "The clothes lie on this body as it is: the fabric follows the real chest, waist, belly, hips and thighs and never "
+    "reshapes them. Arms, hands and legs that show are those of image 1. " + STAYS
+)
 READ_BODY = (
     "These photos show the body of one adult person, perhaps without the head. Describe the build for a costume maker who "
     "has never seen them. Look through the clothes at how they fall, and judge every part against the height of the "
     "person, not against an ideal figure. Say plainly when a part is wide, full, soft, thick, short, narrow or thin. "
     "Say nothing about clothes, pose, face, hair of the head, skin colour or background. Answer with JSON only, 3 to 10 words for each: {"
     + ", ".join(f'"{x}": "..."' for x in (*BODY_PARTS, "overall build", SKIN_SEEN, MARKS_SEEN))
-    + "}. Where a part cannot be seen, write an empty text."
+    + ', "stands": "yes or no", "both feet seen": "yes or no"'
+    + '}. "stands": yes when the first photo shows them standing upright with straight legs, facing the camera. "both feet seen": yes '
+    "when both feet are in the first photo Where a part cannot be seen, write an empty text."
 )
 CHECK_BODY = (
     "Image 1 is the real body of a person. Image 2 is a drawing that must have exactly the same body. Compare each part in "
@@ -164,8 +195,8 @@ def cover_top(p: dict) -> str:
 
 
 # What a character wears where no shop piece covers that part of the body. The clothes of the photos never stay.
-PLAIN_TOP = "a plain white short-sleeved crew-neck cotton T-shirt"
-PLAIN_BOTTOM = "black denim shorts"
+PLAIN_TOP = "a plain white close-fitting short-sleeved crew-neck cotton T-shirt"
+PLAIN_BOTTOM = "close-fitting black denim shorts"
 # Which parts of the body a shop piece covers. Inner wear that is chosen is what shows where nothing goes over it.
 COVERS_UPPER = ("Inner", "One-piece", "Top")
 COVERS_LOWER = ("Inner", "One-piece", "Bottom")

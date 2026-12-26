@@ -102,6 +102,84 @@ def body_halves(im: Image.Image, mask: Image.Image) -> Image.Image:
     return sheet
 
 
+def body_stage(
+    im: Image.Image, mask: Image.Image, w: int, h: int, head: bool | None = None
+) -> tuple[Image.Image, Image.Image, int, bool] | None:
+    """The user's own body photo as a card: the real pixels, cut out on the plain background, with room for a head where
+    the photo has none. Gives the picture, its outline, the row where the body starts below the head, and whether there
+    is a head. Nothing when the photo does not show a standing body, neck to feet."""
+    mask = mask.convert("L").resize(im.size, Image.Resampling.LANCZOS)
+    solid = mask.point(lambda v: 255 if v > 90 else 0)
+    box = solid.getbbox()
+    if not box:
+        return None
+    x0, y0, x1, y1 = box
+    bw, bh = x1 - x0, y1 - y0
+    if bh < 1.7 * bw or bh < 0.35 * im.height:
+        return None
+    if head is None:
+        # A head is much narrower than the shoulders below it. Without one, the shoulders come at once.
+        rows = np.asarray(solid)[y0:y1] > 0
+        wide = rows.sum(axis=1)
+        head = bool(wide[round(0.05 * bh) : round(0.09 * bh) + 1].mean() < 0.68 * wide[round(0.15 * bh) : round(0.3 * bh)].max())
+    top, bottom = (0.03 if head else 0.155) * h, 0.97 * h
+    k = min((bottom - top) / bh, 0.94 * w / bw)
+    size = (max(1, round(im.width * k)), max(1, round(im.height * k)))
+    at = (round(w / 2 - (x0 + x1) / 2 * k), round(bottom - y1 * k))
+    small, line = im.resize(size, Image.Resampling.LANCZOS), mask.resize(size, Image.Resampling.LANCZOS)
+    stage, outline = Image.new("RGB", (w, h), GREY), Image.new("L", (w, h), 0)
+    stage.paste(small, at, line)
+    outline.paste(line, at)
+    start = round(at[1] + (y0 + (0.16 if head else 0.02) * bh) * k)
+    return stage, outline, min(max(start, 0), h - 1), head
+
+
+def head_box(im: Image.Image, mask: Image.Image, face, shape: tuple[int, int]) -> tuple[int, int, int, int] | None:
+    """Where the head is in a full-body picture, with the hair and the shoulders, in this shape. `face` is the box of
+    the face, roughly brows to chin. Without one, as from behind, the top of the outline says where it is."""
+    if face is not None:
+        x0, y0, x1, y1 = (float(v) for v in face)
+        fh = max(1.0, y1 - y0)
+        top, tall, middle = y0 - 0.95 * fh, 2.9 * fh, (x0 + x1) / 2
+    else:
+        solid = np.asarray(mask.convert("L").resize(im.size, Image.Resampling.LANCZOS)) > 90
+        rows = np.flatnonzero(solid.any(axis=1))
+        if not len(rows):
+            return None
+        y0, body = int(rows[0]), int(rows[-1] - rows[0]) + 1
+        head = solid[y0 : y0 + max(1, round(0.1 * body))]
+        middle = float(np.flatnonzero(head.any(axis=0)).mean())
+        top, tall = y0 - 0.03 * body, 0.24 * body
+    wide = tall * shape[0] / shape[1]
+    if tall < 40 or wide > im.width or tall > im.height:
+        return None
+    left = min(max(0.0, middle - wide / 2), im.width - wide)
+    top = min(max(0.0, top), im.height - tall)
+    return round(left), round(top), round(left + wide), round(top + tall)
+
+
+def put_head(im: Image.Image, head: Image.Image, box: tuple[int, int, int, int]) -> Image.Image:
+    """The redrawn head back in its place. It fades out at the edges, and early below the neck, so the body stays."""
+    w, h = box[2] - box[0], box[3] - box[1]
+    x = np.minimum(np.arange(w) + 0.5, w - np.arange(w) - 0.5) / (0.1 * w)
+    y = np.arange(h) + 0.5
+    # At the very top of the picture there is nothing to fade into.
+    up = y / (0.06 * h) if box[1] > 0 else np.ones(h)
+    fade = np.clip(np.minimum(up, (0.88 * h - y) / (0.18 * h)), 0, 1)[:, None] * np.clip(x, 0, 1)[None, :]
+    out = im.copy()
+    small = head.convert("RGB").resize((w, h), Image.Resampling.LANCZOS)
+    out.paste(small, box[:2], Image.fromarray((fade * 255).astype(np.uint8)))
+    return out
+
+
+def same_outline(real: Image.Image, drawn: Image.Image, start: int) -> float:
+    """How well two outlines lie on each other from this row down: 1 is exactly."""
+    a = np.asarray(real.convert("L"))[start:] > 90
+    b = np.asarray(drawn.convert("L").resize(real.size, Image.Resampling.LANCZOS))[start:] > 90
+    either = int((a | b).sum())
+    return float((a & b).sum()) / either if either else 0.0
+
+
 def shrink(im: Image.Image, pixels: int) -> Image.Image:
     """The picture with at most this many pixels, same shape. A smaller one stays as it is."""
     if im.width * im.height <= pixels:

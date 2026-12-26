@@ -97,7 +97,9 @@ class Work:
         loras, words = self.picked
         if words:
             prompt = f"{words}. {prompt}"
-        if turbo(loras, more):
+        # Where the picture must keep a real body line for line, the model with all the steps draws, also on a Turbo server.
+        strict = more.pop("strict", False) and c.have("qwen")
+        if turbo(loras, more) and not strict:
             return await self.qwen21(prompt, refs, size, seed)
         return await self.draw(flows.qwen(prompt, [self.lay(r) for r in refs], *size, seed, loras=loras, **more))
 
@@ -164,7 +166,7 @@ async def true_face(w: Work, im: Image.Image, known: np.ndarray, identity) -> tu
 
 async def draw_person(
     w: Work, key: str, prompt: str, refs: list[Image.Image], known: np.ndarray, identity, seed: int, full: bool = False,
-    steps: int = 40,
+    steps: int = 40, strict: bool = False,
 ) -> tuple[Image.Image, float]:
     """Draws one card picture. A face that does not look like the person is drawn again, up to three times."""
     best: tuple[Image.Image, float] | None = None
@@ -172,7 +174,7 @@ async def draw_person(
     # An expression changes the face, so it passes at the plain mark: higher, the flattest of the tries won.
     goal = (FACE_MARK if key in words.MOODS else FACE_MARK + 0.08) if key in words.FACES else 0.45
     for n in range(3 if checked else 1):
-        im = await w.qwen(prompt, refs, sizes(key), seed + n * 977, full=full, steps=steps)
+        im = await w.qwen(prompt, refs, sizes(key), seed + n * 977, full=full, steps=steps, strict=strict)
         if not checked:
             return im, 1.0
         im, score = await true_face(w, im, known, identity if key in words.FACES else None)
@@ -184,18 +186,79 @@ async def draw_person(
     return best
 
 
+async def true_head(
+    w: Work, key: str, im: Image.Image, faces: dict[str, Image.Image], known: np.ndarray, identity, seed: int, tail: str,
+    own_hair: bool = True,
+) -> Image.Image:
+    """Gives a full-body picture the face of the person: the head is drawn again, large, from the face picture of the
+    same side, and put back. `own_hair`: off when a look has its own hair style, which then stays."""
+    side = faces.get(words.BODY_HEAD[key])
+    if side is None and "f1" not in faces:
+        return im
+    back = key == "b4"
+    if back and side is None:
+        return im
+    if back and not own_hair:
+        return im
+    found = await think(EYES.find, array(im)) if c.have("aura") and not back else []
+    box = await think(pics.head_box, im, await w.cut(im), found[0].box if found else None, FACE_SIZE)
+    if not box:
+        return im
+    crop = im.crop(box).resize(FACE_SIZE, Image.Resampling.LANCZOS)
+    refs = [crop] + ([side] if side is not None else []) + ([faces["f1"]] if key != "b1" and not back and "f1" in faces else [])
+    if back:
+        shows, what = "Image 2 shows this person's head from behind.", ", with the same hair: its colour, length and cut"
+    else:
+        shows = "Image 2 shows this person's real face" + (" from the same side, and image 3 from the front." if len(refs) > 2 else ".")
+        what = ": the same face shape, forehead, eyes, eyebrows, nose, lips, jaw, ears, age and skin tone"
+        what += ", and the same hair" if own_hair else ", while the hair stays as in image 1"
+    said = f"{words.HEAD_AGAIN.format(shows=shows, what=what)} {tail}"
+    best, score = None, -1.0
+    # Only where the face can be compared is a second try worth it.
+    look = bool(len(known)) and key in ("b1", "b2")
+    for n in range(3 if look else 1):
+        head = await w.qwen(said, refs, FACE_SIZE, seed + n * 977, full=True, strict=True)
+        now = 0.0
+        if look:
+            head, now = await true_face(w, head, known, identity)
+        if now > score:
+            best, score = head, now
+        if score >= FACE_MARK + 0.08:
+            break
+    assert best
+    return await think(pics.put_head, im, best, box)
+
+
 def with_swap(style: str) -> bool:
     return BEST and style in words.REAL and c.have("swap")
 
 
-async def read_body(w: Work, photos: list[Image.Image]) -> str:
-    """What the body in the photos is like, part by part. Nothing when it cannot be read: the photos still lead."""
+async def read_body(w: Work, photos: list[Image.Image]) -> tuple[str, bool]:
+    """What the body in the photos is like, part by part, and whether the first photo shows it standing, with the feet.
+    Nothing when it cannot be read: the photos still lead."""
     if not photos or not c.have("writer"):
-        return ""
+        return "", True
     try:
-        return words.body_read(await ask(w, words.READ_BODY, photos[:5], 700))
+        got = await ask(w, words.READ_BODY, photos[:5], 800)
     except Failed:
-        return ""
+        return "", True
+    no = isinstance(got, dict) and any(str(got.get(k, "")).strip().lower().startswith("no") for k in ("stands", "both feet seen"))
+    return words.body_read(got), not no
+
+
+async def on_outline(w: Work, outline: Image.Image, start: int, draw: Callable, tries: int, goal: float) -> Image.Image:
+    """Draws on a real body and measures how well the outline stayed. Below the goal it is drawn again, and the drawing
+    that lies closest on the real body is kept. `draw` takes what to add to the seed."""
+    best, score = None, -1.0
+    for n in range(tries):
+        im = await draw(n * 977)
+        now = await think(pics.same_outline, outline, await w.cut(im), start)
+        if now > score:
+            best, score = im, now
+        if score >= goal:
+            break
+    assert best
+    return best
 
 
 async def true_body(w: Work, real: Image.Image, draw: Callable, tries: int) -> Image.Image:
@@ -250,11 +313,20 @@ async def card_set(
         first = "Make a character reference picture of the person in image 1. Keep the same face, age, skin and hair. "
     # The user's body photos are read part by part, and every body picture is told what they show.
     real_body = source["b1"] if "b1" in own and not change else None
-    build, halves = "", None
+    build, halves, stage, sides = "", None, None, {}
     if real_body is not None:
         w.part(14, 16, "Reading the body photos")
         halves = await think(pics.body_halves, real_body, await w.cut(real_body))
-        build = await read_body(w, [real_body, halves, *(source[k] for k in sorted(own) if k[0] == "b" and k != "b1")])
+        build, stands = await read_body(w, [real_body, halves, *(source[k] for k in sorted(own) if k[0] == "b" and k != "b1")])
+        # The real body photo is the picture that is worked on. A photo of somebody who sits, or without the feet, cannot
+        # be: from that one a standing body is drawn, as close as it goes.
+        if stands:
+            stage = await think(pics.body_stage, real_body, await w.cut(real_body), *BODY_SIZE)
+        for k in sorted(own):
+            if stage and k[0] == "b" and k != "b1":
+                side = await think(pics.body_stage, source[k], await w.cut(source[k]), *BODY_SIZE, stage[3])
+                if side:
+                    sides[k] = side
     shape = " ".join(x for x in (words.SHAPE, build, words.SAME_SKIN if real_body is not None else "") if x)
     w.part(16, 24, "Building the front face and body")
     for key in ("f1", "b1"):
@@ -268,9 +340,17 @@ async def card_set(
             said = f"{ask}{words.VIEWS[key]}.{f' {shape}' if key == 'b1' else ''}"
 
             async def first_draw(fix: str, more: int, said=said, refs=refs, key=key) -> Image.Image:
-                return await w.qwen(f"{said}{fix} {about} {look}", refs, sizes(key), seed + more, full=True)
+                return await w.qwen(f"{said}{fix} {about} {look}", refs, sizes(key), seed + more, full=True, strict=key == "b1")
 
-            if key == "b1" and real_body is not None:
+            if key == "b1" and stage:
+                photo, outline, start, head = stage
+                said = f"{words.HEAD_ON.format(what='replace it with' if head else 'add')} {build} {about} {look}"
+
+                async def head_on(more: int, said=said, photo=photo) -> Image.Image:
+                    return await w.qwen(said, [photo, done["f1"]], BODY_SIZE, seed + more, full=True, strict=True)
+
+                done[key] = await on_outline(w, outline, start, head_on, 3, 0.95)
+            elif key == "b1" and real_body is not None:
                 done[key] = await true_body(w, real_body, first_draw, 3)
             else:
                 done[key] = await first_draw("", 0)
@@ -315,16 +395,23 @@ async def card_set(
             said = (
                 f"{ask} Copy the cut, colour, pattern and fabric of each piece exactly, with natural folds and a good fit. "
                 "The person keeps the same face, hair, body shape, pose and framing"
-                f"{', and everything else they wear' if g else ''}. {shape} {words.VIEWS['b1']}."
+                f"{', and everything else they wear' if g else ''}. "
+                + (f"{words.ON_BODY} {build}" if stage else f"{shape} {words.VIEWS['b1']}.")
             )
             refs = [done["b1"], *(w.pic(x["role"]) for x in group)]
 
             async def dress(fix: str, more: int, said=said, refs=refs, g=g) -> Image.Image:
-                return await w.qwen(f"{said}{fix} {about} {look}", refs, sizes("b1"), seed + 5 + g + more, full=True)
+                return await w.qwen(f"{said}{fix} {about} {look}", refs, sizes("b1"), seed + 5 + g + more, full=True, strict=True)
 
+            if stage:
+                # Measured against the photo itself, not against the drawing before, so small changes do not add up.
+                # A loose piece from the shop has an outline of its own, so less is asked there.
+                tries, goal = (2, 0.85) if group else (3, 0.92)
+                done["b1"] = await on_outline(w, stage[1], stage[2], lambda n, dress=dress: dress("", n), tries, goal)
+                continue
             # New clothes often come with a slimmer body, so the dressed body is compared with the one before it.
             done["b1"] = await true_body(w, done["b1"], dress, 2) if real_body is not None else await dress("", 0)
-        done["b1"], _ = await true_face(w, done["b1"], known, identity)
+    done["b1"] = await true_head(w, "b1", done["b1"], {"f1": done["f1"]}, known, identity, seed + 40, f"{about} {look}")
     # Head-and-chest pictures show the outermost piece on the upper body. They get its own shop picture, not only the
     # dressed body, where it is small: from the body alone, the face pictures kept the top of the photos. Without a
     # chosen piece there, it is the plain white T-shirt, under an open jacket too.
@@ -429,9 +516,24 @@ async def card_set(
             ask += f" The person wears {under}, not the top of any other image."
         # The sides of the body get all the steps too: in the quick mode they lost the build of the front.
         body = key[0] == "b"
+        if key in sides and dressed:
+            photo, outline, start, head = sides[key]
+            worn = "clothes, jewellery and accessories" if chosen else "clothes"
+            said = words.SIDE_ON.format(worn=worn, what="replace it with" if head else "add")
+            refs = [photo, done["b1"], done["f1"]]
+
+            async def side_on(more: int, said=said, refs=refs, at=seed + i + 1) -> Image.Image:
+                return await w.qwen(f"{said} {build} {about} {look}", refs, BODY_SIZE, at + more, full=True, strict=True)
+
+            drawn = await on_outline(w, outline, start, side_on, 2, 0.92)
+            done[key] = await true_head(w, key, drawn, done, known, identity, seed + 41 + i, f"{about} {look}")
+            continue
         im, score = await draw_person(
-            w, key, f"{ask}{f' {shape}' if body else ''} {about} {look}", refs, known, identity, seed + i + 1, full=body
-        )
+            w, key, f"{ask}{f' {shape}' if body else ''} {about} {look}", refs, known, identity, seed + i + 1, full=body,
+            strict=body,
+        )  # fmt: skip
+        if body:
+            im = await true_head(w, key, im, done, known, identity, seed + 41 + i, f"{about} {look}")
         done[key] = im
         if key in words.FACES and len(known):
             scores.append(score)
@@ -630,16 +732,18 @@ async def look(w: Work) -> None:
             f"Dress the person in image 1. {pieces or 'Dress them as described.'} Copy the cut, colour, pattern and fabric "
             "of each piece exactly, with natural folds and a good fit. The person keeps the same face, hair, body shape, "
             f"pose and framing, and everything they wear that was not mentioned. {words.SHAPE} {tail}",
-            [body, *(w.pic(x["role"]) for x in group)], BODY_SIZE, seed + i, full=True,
+            [body, *(w.pic(x["role"]) for x in group)], BODY_SIZE, seed + i, full=True, strict=True,
         )  # fmt: skip
     styled = style_words(bool(hair), lips)
     if styled:
         w.part(45, 50, "Doing the hair and makeup")
         body = await w.qwen(
             f"{styled} The person keeps the same face, body, clothes, pose and framing, and the background stays as it is. "
-            f"{tail}", [body, *hair[:2]], BODY_SIZE, seed + 9, full=True,
+            f"{tail}", [body, *hair[:2]], BODY_SIZE, seed + 9, full=True, strict=True,
         )  # fmt: skip
-    body, _ = await true_face(w, body, known, identity)
+    # The faces of the card, so that every body picture of the look shows this person.
+    heads = {k: w.pic(k) for k in ("f1", "f2", "f3", "f4", "f7") if k in w.files}
+    body = await true_head(w, "b1", body, heads, known, identity, seed + 60, tail, not styled)
     w.give("b1", body)
     faces = [k for k in words.VIEWS if k[0] in "fxd" and k in w.files and k != "f1"]
     # Without the other face pictures (an older Xora) only the body is dressed.
@@ -661,7 +765,8 @@ async def look(w: Work) -> None:
         if key == "b4" and back:
             refs.append(w.pic(f"{back['role']}-back"))
             ask += f" Image 3 shows the {back['name']} from behind: copy its back exactly."
-        w.give(key, await w.qwen(f"{ask} {words.VIEWS[key]}. {words.SHAPE} {tail}", refs, BODY_SIZE, seed + 20 + i, full=True))
+        side = await w.qwen(f"{ask} {words.VIEWS[key]}. {words.SHAPE} {tail}", refs, BODY_SIZE, seed + 20 + i, full=True, strict=True)
+        w.give(key, await true_head(w, key, side, heads, known, identity, seed + 61 + i, tail, not styled))
     if faces:
         await look_faces(w, faces, face, body, items, hair, styled, known, identity, seed + 40, tail)
     w.part(85, 99, "Making the portrait of this look")
