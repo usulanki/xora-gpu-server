@@ -38,6 +38,23 @@ class Face:
         return float(min(self.box[2] - self.box[0], self.box[3] - self.box[1]))
 
 
+def skin_of(image: np.ndarray, face: Face) -> np.ndarray | None:
+    """The colour of the skin on both cheeks, 0 to 1. Eyes, lips, beard shadow and bright spots do not count."""
+    p, w = face.points, face.width
+    size, tones = max(2, round(0.09 * w)), []
+    for eye, mouth in ((0, 3), (1, 4)):
+        x, y = p[eye] * 0.45 + p[mouth] * 0.55
+        x += 0.06 * w * (-1 if eye == 0 else 1)
+        spot = image[max(0, round(y) - size) : round(y) + size, max(0, round(x) - size) : round(x) + size].reshape(-1, 3)
+        if len(spot) >= 12:
+            tones.append(np.median(spot.astype(np.float32) / 255, axis=0))
+    if not tones:
+        return None
+    tone = np.mean(tones, axis=0)
+    # Skin is always more red than blue. Anything else is hair, a hand or coloured light.
+    return tone if tone[0] > tone[2] * 1.05 and tone.max() > 0.08 else None
+
+
 def unit(v: np.ndarray) -> np.ndarray:
     return v / (np.linalg.norm(v, axis=-1, keepdims=True) + 1e-9)
 

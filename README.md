@@ -233,6 +233,7 @@ Put these in front of the command, for example `XORA_PORT=9000 bash start.sh`.
 | `XORA_BIG` | Folder for models and programs | `big` in this folder. If this folder is outside `/workspace` and that disk exists: `/workspace/xora` |
 | `XORA_RAM` | Memory folder for jobs | `/dev/shm/xora` |
 | `XORA_QUALITY` | `best`, or `fast` for drafts | `best` |
+| `XORA_SKIN` | How far the skin in H3 videos is brought back to the tone of the person's pictures, 0 (off) to 1. Needs the face models | `0.8` |
 | `XORA_H3_REAL` | How strongly the `real` add-on works in H3 videos, 0 to 1. It can make skin darker than in your pictures. Try `0.4` first | `0` (off) |
 | `XORA_QWEN` | `2.1` draws Qwen pictures with Qwen-Image-2.1 Turbo. When `qwen21` is missing, the server installs it in the background first | `2511` |
 | `XORA_INSTALL` | Engines the server installs by itself at start, in the background, separated by commas. It checks the free disk first. `trainer` means all three training kits. `none` installs nothing | `train-h3` (the training kit for MiniMax H3) |

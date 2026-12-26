@@ -38,6 +38,11 @@ try:
     H3_REALISM = min(1.0, max(0.0, float(os.environ.get("XORA_H3_REAL", "0"))))
 except ValueError:
     H3_REALISM = 0.0
+# How far the skin in H3 videos is brought back to the tone of the person's pictures, 0 (off) to 1.
+try:
+    SKIN = min(1.0, max(0.0, float(os.environ.get("XORA_SKIN", "0.8"))))
+except ValueError:
+    SKIN = 0.8
 # "2.1" draws Qwen pictures with Qwen-Image-2.1 Turbo when it is installed: quicker, but for research only.
 # The angle add-on and community LoRAs were made for Qwen-Image-Edit-2511, so those pictures stay on it.
 QWEN21 = os.environ.get("XORA_QWEN", "2511").strip().lower() in ("2.1", "21", "turbo", "qwen21")

@@ -14,8 +14,8 @@ from PIL import Image
 from . import catalog as c
 from . import community, flows, helpers, pics, train, words
 from .comfy import Comfy, Failed, Flow, put
-from .faces import EYES, SAME, array
-from .settings import BEST, H3_REALISM, QWEN21, small
+from .faces import EYES, SAME, array, skin_of
+from .settings import BEST, H3_REALISM, QWEN21, SKIN, small
 
 # People are drawn in whole blocks of 32 pixels, the way H3 reads them, so H3 never has to resize them.
 FACE_SIZE, BODY_SIZE, PORTRAIT_SIZE, VIEW_SIZE = (960, 1152), (800, 1536), (928, 1152), (1664, 928)
@@ -1379,8 +1379,78 @@ async def video(w: Work) -> None:
     if detail:
         made = await sharpen(w, made, *finished_size(p["width"], p["height"]), 24, top, 97)
     w.part(97, 99, "Finishing the take")
+    if w.model == "h3" and real and SKIN and c.have("aura"):
+        with contextlib.suppress(Failed):  # The video is made: a colour step that fails must not cost it.
+            made = await own_skin(w, made)
     w.out["take.mp4"] = await pics.finish(made, sec, sound, silent=sound is None)
     w.meta["sec"] = sec
+
+
+# Words that ask for little light. Skin is then meant to be darker than in the pictures.
+LOW_LIGHT = re.compile(
+    r"\b(?:(?:mid)?night|dark|darkness|dimly|dim light|candle\w*|moonli\w+|silhouettes?|low[- ]light|neon|torch\w*)\b", re.I
+)
+
+
+async def own_skin(w: Work, video: bytes) -> bytes:
+    """H3 tends to make skin darker than in the pictures it was given, whatever the words say. So the skin of every
+    known person is measured in the video and brought back towards their own tone. Nothing else in the picture changes."""
+    refs = [r for r in w.params.get("refs", []) if r["role"] in w.files]
+    named = [r for r in refs if r["what"] == "face"] or [r for r in refs if r["what"] == "body"]
+    # In the Playground nobody has a name: the largest face of each photo is somebody. The approved first frame is
+    # already in the light of the scene, so its skin is the better goal where it shows a known face.
+    loose = [] if named else [r["role"] for r in refs if r["what"] == "picture"]
+
+    def learn() -> tuple[dict, dict]:
+        lines, tones = {}, {}
+        for name, role in [*((r["name"], r["role"]) for r in named), *((x, x) for x in loose)]:
+            image = array(w.pic(role))
+            found, line = EYES.find(image), EYES.learn([image])
+            tone = skin_of(image, found[0]) if found else None
+            if len(line) and tone is not None:
+                lines.setdefault(name, []).append(line)
+                tones.setdefault(name, []).append(tone)
+        lines = {k: np.concatenate(v) for k, v in lines.items()}
+        goals = {k: (np.median(v, axis=0), False) for k, v in tones.items()}
+        if "first" in w.files:
+            image = array(w.pic("first"))
+            if lines:
+                seen = {k: f for k, (f, s) in EYES.match(image, lines).items() if s >= SAME}
+            else:
+                line, found = EYES.learn([image]), EYES.find(image)
+                lines, seen = ({"first": line}, {"first": found[0]}) if len(line) and found else ({}, {})
+            for k, face in seen.items():
+                tone = skin_of(image, face)
+                if tone is not None:
+                    goals[k] = tone, True
+        return {k: v for k, v in lines.items() if k in goals}, goals
+
+    people, goals = await think(learn)
+    if not people:
+        return video
+    frames = [array(pics.opened(x).convert("RGB")) for x in await pics.frames_of(video, 12)]
+
+    def measure() -> tuple[dict[str, list], float]:
+        seen: dict[str, list] = {}
+        for image in frames:
+            for name, (face, score) in EYES.match(image, people).items():
+                tone = skin_of(image, face) if score >= SAME * 0.7 else None
+                if tone is not None:
+                    seen.setdefault(name, []).append(tone)
+        return seen, float(np.mean([image.mean() for image in frames])) / 255 if frames else 0.0
+
+    seen, bright = await think(measure)
+    low = bright < 0.2 or bool(LOW_LIGHT.search(w.params["prompt"]))
+    pairs = []
+    for name, tones in seen.items():
+        own, framed = goals[name]
+        now = np.median(tones, axis=0)
+        # With the approved frame the light is known. Without it a dark scene keeps most of its darkness.
+        share, most = (SKIN, 1.5) if framed or not low else (SKIN * 0.35, 1.15)
+        goal = pics.skin_goal(own, now, share, most)
+        if goal is not None:
+            pairs.append((now, goal))
+    return await pics.skin_video(video, pics.skin_table(pairs)) if pairs else video
 
 
 async def video_h3(w: Work, p: dict, seed: int, sec: float, real: bool, top: float, fast: bool) -> bytes:

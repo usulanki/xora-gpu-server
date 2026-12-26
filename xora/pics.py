@@ -470,6 +470,59 @@ async def tint_video(video: bytes, gain: tuple[float, ...]) -> bytes:
         return (r / "o.mov").read_bytes()
 
 
+LIGHT = np.array([0.2126, 0.7152, 0.0722])
+
+
+def skin_goal(own: np.ndarray, seen: np.ndarray, share: float, most: float) -> np.ndarray | None:
+    """The tone the skin in a video should have: `share` of the way from what is seen to the person's own tone. It is
+    never made darker, at most `most` times brighter, and its colour moves only a little: that part is the light of the
+    scene. None when it is close enough already."""
+    was, now = float(own @ LIGHT), float(seen @ LIGHT)
+    lift = min(most, max(1.0, 1 + (was / now - 1) * share)) if now > 0.02 else 1.0
+    tint = np.clip((own / was) / (seen / now), 0.92, 1.08) if now > 0.02 else np.ones(3)
+    tint = 1 + (tint - 1) * share * 0.6
+    if lift < 1.03 and np.abs(tint - 1).max() < 0.02:
+        return None
+    return np.clip(seen * lift * tint, 0.02, 0.95)
+
+
+def skin_table(pairs: list[tuple[np.ndarray, np.ndarray]], size: int = 33) -> str:
+    """A colour table that moves only skin: for each pair the seen tone goes to its goal, in light and shade alike, and
+    colours that are not like it stay. One table for the whole video, so nothing flickers."""
+    step = np.linspace(0, 1, size)
+    b, g, r = np.meshgrid(step, step, step, indexing="ij")
+    rgb = np.stack([r, g, b], -1).reshape(-1, 3)
+    safe = np.clip(rgb, 1e-3, 1)
+    move, total = np.zeros_like(rgb), np.zeros(len(rgb))
+    for seen, goal in pairs:
+        # How like this skin a colour is, whatever its brightness: by the balance of red, green and blue.
+        a = np.log(safe[:, 0] / safe[:, 1]) - np.log(seen[0] / seen[1])
+        c = np.log(safe[:, 2] / safe[:, 1]) - np.log(seen[2] / seen[1])
+        near = np.exp(-0.5 * ((a / 0.14) ** 2 + (c / 0.2) ** 2))
+        # Near black there is no colour to go by.
+        near *= np.clip((safe.max(axis=1) - 0.1) / 0.2, 0, 1)
+        # Above the seen tone a curve, so that bright spots stay below white. Below it a factor, so that shade stays shade.
+        bend = np.clip(np.log(goal) / np.log(np.clip(seen, 0.02, 0.97)), 0.55, 1.2)
+        move += near[:, None] * (np.where(safe > seen, safe**bend, safe * goal / seen) - rgb)
+        total += near
+    out = np.clip(rgb + move / np.maximum(1, total)[:, None], 0, 1)
+    return f"LUT_3D_SIZE {size}\n" + "\n".join(f"{x:.5f} {y:.5f} {z:.5f}" for x, y, z in out) + "\n"
+
+
+async def skin_video(video: bytes, table: str) -> bytes:
+    """The video with its skin moved by `skin_table`. The sound stays."""
+    with Room() as r:
+        (r / "v").write_bytes(video)
+        (r / "skin.cube").write_text(table)
+        await ffmpeg(
+            "-i", "v", "-map", "0:v", "-map", "0:a?", "-c:a", "copy", "-vf",
+            "scale=in_color_matrix=bt709:in_range=tv,format=gbrp10le,lut3d=skin.cube:interp=tetrahedral,"
+            "scale=out_color_matrix=bt709:out_range=tv",
+            *PRORES, "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "o.mov", cwd=r,
+        )  # fmt: skip
+        return (r / "o.mov").read_bytes()
+
+
 async def split(video: bytes, frames: int, overlap: int) -> list[bytes]:
     """Cuts a long video into pieces that share a few frames."""
     with Room() as r:
