@@ -875,6 +875,20 @@ async def figure(w: Work) -> None:
     w.out["figure.glb"] = await think(pics.stand, glb, float(w.params["cm"]))
 
 
+def gathered(photos: list[Image.Image], room: int) -> list[Image.Image]:
+    """All photos in at most `room` pictures: what does not fit alone shares a sheet.
+    The first photos matter most, so they are the last to share."""
+    if len(photos) <= room:
+        return photos
+    least, more = divmod(len(photos), room)
+    out, at = [], 0
+    for i in range(room):
+        n = least + (i >= room - more)
+        out.append(pics.person_sheet(photos[at : at + n], REF_PIXELS))
+        at += n
+    return out
+
+
 async def item(w: Work) -> None:
     p, seed = w.params, seed_of(w)
     what = f"{p['name']} ({p['category'].lower()})"
@@ -883,13 +897,20 @@ async def item(w: Work) -> None:
         "nobody wearing it, shaped as if worn, on a plain light grey background, soft even light, true colours, real fabric "
         "texture, no text."
     )
-    photos = w.many("photo-")
+    photos = [w.pic(r) for r in w.many("photo-")]
     w.part(0, 75, "Making the picture of the item")
     if photos:
+        # Qwen takes three pictures. The first photo is the front and stays alone, so its detail is not lost.
+        seen = [photos[0], *gathered(photos[1:], 2)]
+        many = (
+            " Image 1 is the front. The other pictures show the very same piece from other sides or closer, sometimes several "
+            "photos next to each other: take the details from them, but show the piece only once."
+            if len(photos) > 1 else ""
+        )  # fmt: skip
         im = await w.qwen(
             f"Take the {what} from the picture{'s' if len(photos) > 1 else ''} and show it alone. {shot} Keep its cut, "
-            "colour, pattern and details exactly.",
-            [w.pic(r) for r in photos[:3]], ITEM_SIZE, seed, full=True,
+            f"colour, pattern and details exactly.{many}",
+            seen, ITEM_SIZE, seed, full=True,
         )  # fmt: skip
     else:
         im = await w.draw(flows.klein(shot, [], *ITEM_SIZE, seed))
@@ -899,12 +920,20 @@ async def item(w: Work) -> None:
     if not sides:
         return
     # The same piece from the other three sides, like a hair style. The front on its grey background leads.
-    refs = [im, *(w.pic(r) for r in photos[:1])]
+    refs = [im, *gathered(photos, 2)]
+    if len(photos) > 1:
+        real = (
+            f". {'Images 2 and 3 are' if len(refs) > 2 else 'Image 2 is'} real photos of this very piece, sometimes several next "
+            "to each other. Where one of them shows this side, copy the side from it exactly, with its closures, seams, "
+            "neckline and pattern. Show the piece only once"
+        )
+    else:
+        real = ", as image 2 shows them" if photos else ""
     for i, (key, side) in enumerate(ITEM_SIDES.items()):
         w.part(50 + 16 * i, 66 + 16 * i, f"The item {side}")
         turned = await w.qwen(
             f"Show the same {what} as image 1, seen {side}. Keep its cut, colour, pattern, fabric and details exactly"
-            f"{', as image 2 shows them' if len(refs) > 1 else ''}. Nobody wearing it, shaped as if worn, the whole "
+            f"{real}. Nobody wearing it, shaped as if worn, the whole "
             "piece in the picture, on a plain light grey background, soft even light, true colours, no text.",
             refs, ITEM_SIZE, seed + i + 1, full=True,
         )  # fmt: skip

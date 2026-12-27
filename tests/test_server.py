@@ -342,6 +342,8 @@ async def test_people(pc: Pc):
     assert pics.opened((await pc.do("item", "flux", shirt, {}))[0]["item.webp"]).mode == "RGBA"
     made = (await pc.do("item", "qwen", shirt, {"photo-0": face}))[0]
     assert set(made) == {"item.webp", "left.webp", "right.webp", "back.webp"} and pics.opened(made["back.webp"]).mode == "RGBA"
+    many = {f"photo-{i}": picture(300 + 40 * i, 500) for i in range(8)}
+    assert "back.webp" in (await pc.do("item", "qwen", shirt, many))[0]
     job = await pc.send("cards", "qwen", WHO, {"photo-f1": face})
     assert "front body" in (await pc.end(job))["error"]
     job = await pc.send("cards", "qwen", WHO, {"photo-f1": b"not a picture", "photo-b1": body})
