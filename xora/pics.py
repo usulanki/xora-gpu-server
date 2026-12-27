@@ -696,6 +696,28 @@ def writer(path: Path, w: int, h: int, fps: float) -> subprocess.Popen:
 
 
 # ---------- 3D ----------
+def rig(views: list[tuple[Image.Image, Image.Image]], size: int = 1024) -> list[Image.Image]:
+    """The same thing from several sides, each with its mask, as the 3D model wants them: alone on black, in the middle of a
+    square, and equally tall in every picture, however far away each photo was taken."""
+    cut = []
+    for im, mask in views:
+        mask = mask.convert("L").resize(im.size, Image.Resampling.LANCZOS)
+        box = mask.point(lambda v: 255 if v > 127 else 0).getbbox()
+        if not box:
+            raise Failed("Nothing stands out in one of the pictures. Use one with a plain background.")
+        alone = Image.new("RGB", im.size)
+        alone.paste(im.convert("RGB"), (0, 0), mask)
+        cut.append(alone.crop(box))
+    tall = size / 1.1 / max(1.0, *(x.width / x.height for x in cut))
+    out = []
+    for x in cut:
+        w, h = max(1, round(x.width * tall / x.height)), max(1, round(tall))
+        base = Image.new("RGB", (size, size))
+        base.paste(x.resize((w, h), Image.Resampling.LANCZOS), ((size - w) // 2, (size - h) // 2))
+        out.append(base)
+    return out
+
+
 def stand(glb: bytes, cm: float) -> bytes:
     """Gives a figure its real height in metres and puts its feet on the floor, without touching the mesh."""
     if glb[:4] != b"glTF":

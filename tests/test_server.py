@@ -331,6 +331,13 @@ async def test_people(pc: Pc):
     table = json.loads(glb[20 : 20 + int.from_bytes(glb[12:16], "little")])
     # The test box is 2 high and stands around 0, so it is scaled by 0.83 and lifted onto the floor.
     assert table["nodes"][-1]["scale"] == [0.83] * 3 and abs(table["nodes"][-1]["translation"][1] - 0.83) < 1e-9
+    game = {"cm": 166, "what": "person", "pose": True, "faces": 15_000}
+    assert set((await pc.do("figure", "trellis", game, {"b1": body}))[0]) == {"figure.glb", "front.webp"}
+    four = {"b1": body, "left": body, "back": body, "right": body}
+    got = (await pc.do("figure", "pixal", game, four))[0]
+    assert set(got) == {"figure.glb", "front.webp", "left.webp", "back.webp", "right.webp"}
+    house = {"cm": 600, "what": "place", "faces": 40_000, "note": ""}
+    assert set((await pc.do("figure", "trellis", house, {"b1": face}))[0]) == {"figure.glb", "front.webp"}
     shirt = {"name": "Red shirt", "category": "Shirts", "layer": "Top", "prompt": "silk"}
     assert pics.opened((await pc.do("item", "flux", shirt, {}))[0]["item.webp"]).mode == "RGBA"
     made = (await pc.do("item", "qwen", shirt, {"photo-0": face}))[0]

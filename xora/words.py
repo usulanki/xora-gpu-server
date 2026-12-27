@@ -338,3 +338,45 @@ def extend(wish: str) -> str:
         "scene. Every body in the new parts is complete, with its limbs, hands and feet correctly formed and joined. "
         "Never change a face. No frame, no border, no blur, no seams, no repeated objects or people." + more
     )
+
+
+# ---------- 3D models for games ----------
+A_POSE = (
+    "Show the same person as image 1 from the front, standing straight in an A-pose: both arms held out to the sides and "
+    "down at about 45 degrees, straight elbows, open hands with the fingers a little apart, legs straight and slightly "
+    "apart, feet flat and pointing forward. The whole body is in the picture from the top of the hair to the soles, with "
+    "space around it. Keep the face, hair, skin, build, proportions and clothes exactly. Calm face, mouth closed, eyes "
+    "open. Nothing in the hands. Plain light grey background, soft even light from all sides, no shadows, a real, sharp photo."
+)
+# The other sides follow the front that was drawn first. Which way they look: a person seen from their left faces the left edge.
+SIDE_OF = {
+    "left": "exactly from the left side, in profile, the front towards the left edge of the picture",
+    "back": "exactly from behind",
+    "right": "exactly from the right side, in profile, the front towards the right edge of the picture",
+}
+
+
+def pose_side(side: str) -> str:
+    return (
+        f"Image 1 shows a person {SIDE_OF[side]}. Image 2 shows the same person from the front in an A-pose. Show the person "
+        f"{SIDE_OF[side]}, standing in the very same A-pose as image 2: arms at the same angle, straight elbows, legs straight, "
+        "feet flat. Take the hair, skin, build and clothes of this side from image 1 exactly, and keep the height and "
+        "proportions of image 2. The whole body from the top of the hair to the soles, camera at chest height. Nothing in the "
+        "hands. Plain light grey background, soft even light from all sides, no shadows, a real, sharp photo."
+    )
+
+
+def apart_side(side: str) -> str:
+    seen = SIDE_OF.get(side, "straight from the front")
+    return (
+        f"Show the main building or object of image 1 alone, whole and uncut, seen {seen}, square on, with the camera at half "
+        "its height. Keep its form, materials, colours and details exactly. Remove people, vehicles, sky and everything "
+        "around it. Plain light grey background with space on all sides, soft even light, no shadows, sharp, no text."
+    )
+
+
+APART = (
+    "Show the main building or object of image 1 alone, whole and uncut, from the front and slightly above, turned a little "
+    "so that one side is seen too. Keep its form, materials, colours and details exactly. Remove people, vehicles, sky and "
+    "everything around it. Plain light grey background with space on all sides, soft even light, no shadows, sharp, no text."
+)

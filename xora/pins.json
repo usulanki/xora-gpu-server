@@ -118,6 +118,19 @@
    ]
   }
  },
+ "Comfy-Org/Pixal3D": {
+  "rev": "18e1dedea2294d98e81a74897e6e760fb268ac07",
+  "files": {
+   "clip_vision/dino_v3_L_naf_fp32.safetensors": [
+    1215214176,
+    "4ad2ec4e0879a5b5b04cd97325cc37da954a7b6edca5170b86510f17f2b2290f"
+   ],
+   "diffusion_models/pixal3d_multiview_int8_convrot.safetensors": [
+    5584555824,
+    "6b1eb3328930d921d3b57508d9c46cceec1c174dcedeebc14f176ab67d49f477"
+   ]
+  }
+ },
  "Comfy-Org/TRELLIS.2": {
   "rev": "430a9d09b2416687018c8fe8edced2ad4858a439",
   "files": {

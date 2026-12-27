@@ -828,10 +828,50 @@ async def hair(w: Work) -> None:
         ))  # fmt: skip
 
 
+# The least and the most triangles a 3D model comes with.
+FACES = (5_000, 120_000)
+
+
 async def figure(w: Work) -> None:
-    w.part(0, 98, "Building the 3D figure")
-    front = pics.inside(w.pic("b1"), 1024, 1536)
-    glb = (await w.run(flows.figure(w.lay(front), seed_of(w))))["out"][0]
+    """A figure from one picture: a person, or with `what` "place" a building or a piece of a place. `pose` has the person
+    drawn in an A-pose first, which rigging programs need. `faces` is how fine the mesh is. With pictures of other sides
+    (left, back, right) it is built from all of them."""
+    p, seed = w.params, seed_of(w)
+    place = p.get("what") == "place"
+    sides = [k for k in words.SIDE_OF if k in w.files]
+    if sides and not c.have("pixal"):
+        raise Failed(f"{c.BY_ID['pixal'].name} is not installed on this server. Install it on the Engines screen.")
+    size = (1024, 1024) if place else BODY_SIZE
+    views = {"front": pics.inside(w.pic("b1"), 1024, 1024 if place else 1536)}
+    views |= {k: pics.shrink(w.pic(k), REF_PIXELS) for k in sides}
+    # Only the Apache 2.0 model draws here, so that a figure can go into a game that is sold.
+    draws = (place or p.get("pose")) and c.have("qwen")
+    note = f" {p['note'].strip()}" if p.get("note", "").strip() else ""
+    start = 0
+    if draws:
+        start = 12 * len(views) + 13
+        for i, k in enumerate(views):
+            step = "Setting the place apart" if place else "Putting the person in an A-pose"
+            w.part(start * i / len(views), start * (i + 1) / len(views), f"{step}{f', {k}' if sides else ''}")
+            refs = [views[k]]
+            if place:
+                refs = [pics.shrink(w.pic("b1"), REF_PIXELS)] if k == "front" else refs
+                said = words.apart_side(k) if sides else words.APART
+            elif k == "front":
+                said = words.A_POSE
+            else:
+                said, refs = words.pose_side(k), [views[k], views["front"]]
+            views[k] = await w.qwen(said + note, refs, size, seed, full=True, strict=True)
+            w.give(k, views[k])
+    others = None
+    if sides:
+        w.part(start, start + 5, "Cutting out every side")
+        cut = await think(pics.rig, [(im, await w.cut(im)) for im in views.values()])
+        views, start = dict(zip(views, cut, strict=True)), start + 5
+        others = {k: w.lay(views[k]) for k in sides}
+    w.part(start, 98, "Building the 3D model" if p.get("what") else "Building the 3D figure")
+    faces = min(FACES[1], max(FACES[0], int(p.get("faces") or FACES[1])))
+    glb = (await w.run(flows.figure(w.lay(views["front"]), seed, faces, others)))["out"][0]
     w.out["figure.glb"] = await think(pics.stand, glb, float(w.params["cm"]))
 
 

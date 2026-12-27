@@ -149,7 +149,8 @@ Check that your results are in Xora, then **delete** the server. A stopped serve
 | `detail` | SeedVR2 | Fine detail in stills and video | Apache 2.0 | Yes |
 | `aura` | AuraFace, DINOv2 | Checks faces and places | Apache 2.0 | Yes |
 | `swap` | HyperSwap | Repairs a face that drifted | ResearchRAIL | **Mark** |
-| `trellis` | TRELLIS.2 | 3D figure | MIT | Yes |
+| `trellis` | TRELLIS.2 | 3D characters and places for games, as `.glb` with 5,000 to 120,000 triangles | MIT | Yes |
+| `pixal` | Pixal3D multi-view | The same, built from 2 to 4 sides: front, left, back, right | MIT | Yes. Its makers do not offer it in the EU |
 | `tts` | Qwen3-TTS | English voices | Apache 2.0 | Yes |
 | `indic` | IndicF5 | Indian-language voices | MIT | Yes |
 | `mirror` | WorldMirror 2.0 | 3D location set | Tencent community | With limits: not in the EU, UK or South Korea |

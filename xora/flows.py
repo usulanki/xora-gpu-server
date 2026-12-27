@@ -375,20 +375,30 @@ def cutout(name: str) -> Flow:
     return g
 
 
-def figure(name: str, seed: int) -> Flow:
-    """A 3D figure with its own surface from one full-body picture. Y is up, the front faces +Z."""
+def figure(name: str, seed: int, faces: int = 120_000, sides: dict[str, str] | None = None) -> Flow:
+    """A 3D figure with its own surface from one full-body picture. Y is up, the front faces +Z.
+    With `sides` (left, back, right) it is built from all of them by a model made for that. Those pictures and the front
+    then come from `pics.rig`: on black, square, everything in the same size."""
     g = Flow()
     image = picture(g, name)
-    mask = g(
-        "RemoveBackground", image=image, resolution=1024,
-        bg_removal_model=g("LoadBackgroundRemovalModel", bg_removal_name=c.CUTOUT.name),
-    )  # fmt: skip
-    ready = g(
-        "ImageCropToMask", images=image, masks=mask, width=1024, height=1024, pad_factor=1.1, grow_mask=0,
-        background="#000000",
-    )  # fmt: skip
-    model, form, paint = unet(g, c.SHAPE), vae(g, c.SHAPE_VAE), vae(g, c.SHAPE_PAINT)
-    seen = g("Trellis2Conditioning", image=ready, clip_vision_model=g("CLIPVisionLoader", clip_name=c.SHAPE_EYE.name))
+    form, paint = vae(g, c.SHAPE_VAE), vae(g, c.SHAPE_PAINT)
+    if sides:
+        model = unet(g, c.VIEWS4)
+        seen = g(
+            "Pixal3DMultiViewConditioning", {"front": image, **{k: picture(g, v) for k, v in sides.items()}}, fov=20.0,
+            clip_vision_model=g("CLIPVisionLoader", clip_name=c.VIEWS4_EYE.name),
+        )  # fmt: skip
+    else:
+        mask = g(
+            "RemoveBackground", image=image, resolution=1024,
+            bg_removal_model=g("LoadBackgroundRemovalModel", bg_removal_name=c.CUTOUT.name),
+        )  # fmt: skip
+        ready = g(
+            "ImageCropToMask", images=image, masks=mask, width=1024, height=1024, pad_factor=1.1, grow_mask=0,
+            background="#000000",
+        )  # fmt: skip
+        model = unet(g, c.SHAPE)
+        seen = g("Trellis2Conditioning", image=ready, clip_vision_model=g("CLIPVisionLoader", clip_name=c.SHAPE_EYE.name))
 
     def sample(m: Out, yes: Out, no: Out, latent: Out, s: int, steps: int, cfg: float, scheduler: str) -> Out:
         return g(
@@ -427,8 +437,8 @@ def figure(name: str, seed: int) -> Flow:
         mesh=body, resolution=768, band=1.0, project_back=0.0, fix_poles=False, smooth_iters=20,
         drop_small_components=0.01, precluster_max_verts=20000000,
     )  # fmt: skip
-    # Light enough for the 3D stage in the browser: 120,000 faces with the fine shape kept in a normal map.
-    light = g("DecimateMesh", mesh=closed, target_face_count=120000, placement_mode="midpoint")
+    # Light enough for a browser: few faces, with the fine shape kept in a normal map.
+    light = g("DecimateMesh", mesh=closed, target_face_count=faces, placement_mode="midpoint")
     mapped = g(
         "UnwrapMesh", mesh=g("MeshSmoothNormals", mesh=light, crease_angle=180.0), segmenter="pec", resolution=2048,
         padding=2, weld_distance=0.0,

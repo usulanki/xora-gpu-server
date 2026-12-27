@@ -190,6 +190,8 @@ SHAPE = f("Comfy-Org/TRELLIS.2", "diffusion_models/trellis_2_int8_convrot.safete
 SHAPE_VAE = f("Comfy-Org/TRELLIS.2", "vae/trellis_2_shape_vae_bf16.safetensors", VAE)
 SHAPE_PAINT = f("Comfy-Org/TRELLIS.2", "vae/trellis_2_texture_vae_bf16.safetensors", VAE)
 SHAPE_EYE = f("Comfy-Org/TRELLIS.2", "clip_vision/dino_v3_vit_l.safetensors", "clip_vision")
+VIEWS4 = f("Comfy-Org/Pixal3D", "diffusion_models/pixal3d_multiview_int8_convrot.safetensors", DIFF)
+VIEWS4_EYE = f("Comfy-Org/Pixal3D", "clip_vision/dino_v3_L_naf_fp32.safetensors", "clip_vision")
 CUTOUT = f("Comfy-Org/BiRefNet", "background_removal/birefnet.safetensors", "background_removal")
 
 FACE_FIND = f("fal/AuraFace-v1", "scrfd_10g_bnkps.onnx", "faces")
@@ -264,8 +266,12 @@ ALL = [
         (SWAP, SWAP_KNOW), "For research and private use. Its face reader (InsightFace) is also non-commercial.",
     ),
     Model(
-        "trellis", "TRELLIS.2", "3D figure", "MIT", HF + "microsoft/TRELLIS.2-4B", "yes",
+        "trellis", "TRELLIS.2", "3D models for games", "MIT", HF + "microsoft/TRELLIS.2-4B", "yes",
         (SHAPE, SHAPE_VAE, SHAPE_PAINT, SHAPE_EYE, CUTOUT),
+    ),
+    Model(
+        "pixal", "Pixal3D multi-view", "3D models for games, from 2 to 4 sides", "MIT", HF + "TencentARC/Pixal3D", "yes",
+        (VIEWS4, SHAPE_VAE, SHAPE_PAINT, VIEWS4_EYE, CUTOUT), "Its makers do not offer it in the EU.",
     ),
     Model(
         "tts", "Qwen3-TTS", "English voices", "Apache 2.0", HF + "Qwen/Qwen3-TTS-12Hz-1.7B-Base", "yes",

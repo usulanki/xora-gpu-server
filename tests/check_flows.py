@@ -80,6 +80,9 @@ ALL = {
     "talk, two voices": flows.talk("x", "t.mp4", 832, 480, 60, ["v.wav", "v.wav"], ["a.png", "b.png"], 1),
     "cutout": flows.cutout("a.png"),
     "3D figure": flows.figure("a.png", 1),
+    "3D figure, light": flows.figure("a.png", 1, 15_000),
+    "3D figure, four sides": flows.figure("a.png", 1, 15_000, {"left": "b.png", "back": "c.png", "right": "b.png"}),
+    "3D figure, two sides": flows.figure("a.png", 1, 15_000, {"back": "c.png"}),
     "read pictures": flows.read("x", ["a.png", "b.png"], 800, 1),
     "read words": flows.read("x", [], 800, 1),
 }
