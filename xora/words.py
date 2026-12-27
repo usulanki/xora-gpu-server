@@ -91,6 +91,15 @@ SIDE_ON = (
 )
 # The face in a full-body picture is small, and picture models make up small faces. So the head is drawn again, large.
 BODY_HEAD = {"b1": "f1", "b2": "f2", "b3": "f3", "b4": "f7", "b5": "f4"}
+# The Playground's face swap. The skin of the head has to belong to the body, not to the photo the face came from.
+NEW_FACE = (
+    "Image 1 is the head and shoulders cut out of a full-body photo. Image 2 shows the face of another person. Draw image "
+    "1 again with the face of the person in image 2: the same face shape, forehead, eyes, eyebrows, nose, lips, jaw, ears, "
+    "age and marks. The hair stays as in image 1. The skin of the whole face and the ears has the tone of the neck, "
+    "shoulders and arms in image 1, with no line or change of colour at the jaw. The head keeps its size, its place, the "
+    "way it is turned and the light of image 1. The neck, shoulders, clothes and background stay exactly as they are in "
+    "image 1. A real photo: skin with pores and fine texture, not smoothed, as sharp as image 1."
+)
 HEAD_AGAIN = (
     "Image 1 is the head and shoulders cut out of a full-body picture. {shows} Draw image 1 again so that the head is exactly "
     "that person{what}. The head keeps its size, its place, the way it is turned and the light of image 1. The neck, "

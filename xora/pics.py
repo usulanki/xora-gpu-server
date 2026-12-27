@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageChops, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
 from .comfy import Failed
 from .settings import RAM
@@ -484,6 +484,37 @@ def skin_goal(own: np.ndarray, seen: np.ndarray, share: float, most: float) -> n
     if lift < 1.03 and np.abs(tint - 1).max() < 0.02:
         return None
     return np.clip(seen * lift * tint, 0.02, 0.95)
+
+
+def around(size: tuple[int, int], box) -> np.ndarray:
+    """1 on a face, 0 well outside it, soft in between. `box` is the face, brows to chin."""
+    x0, y0, x1, y1 = (float(v) for v in box)
+    v, h = np.mgrid[0 : size[1], 0 : size[0]].astype(np.float32)
+    far = np.hypot((h - (x0 + x1) / 2) / max(1.0, (x1 - x0) * 0.62), (v - (y0 + y1) / 2) / max(1.0, (y1 - y0) * 0.66))
+    return np.clip((1.35 - far) / 0.35, 0, 1)
+
+
+def skin_to(im: Image.Image, where: np.ndarray, seen: np.ndarray, goal: np.ndarray) -> Image.Image:
+    """Skin of the tone `seen` brought to `goal`, lighter or darker, with its own texture, light and shade. `where`, 0 to
+    1 for each pixel, is how much may change. Colours unlike this skin stay: eyes, dark hair, most clothes."""
+    if np.abs(goal / seen - 1).max() < 0.02:
+        return im
+    x = np.asarray(im.convert("RGB")).astype(np.float32) / 255
+    safe = np.clip(x, 1e-3, 1)
+    a = np.log(safe[..., 0] / safe[..., 1]) - np.log(seen[0] / seen[1])
+    b = np.log(safe[..., 2] / safe[..., 1]) - np.log(seen[2] / seen[1])
+    near = np.exp(-0.5 * ((a / 0.2) ** 2 + (b / 0.28) ** 2))
+    # Much darker than the skin is hair or a pupil, and near black there is no colour to go by.
+    dark = (x @ LIGHT) / max(0.02, float(seen @ LIGHT))
+    near *= np.clip((dark - 0.32) / 0.18, 0, 1) * np.clip((safe.max(axis=2) - 0.05) / 0.1, 0, 1)
+    # Soft, so that no single pixel stands out from the skin beside it.
+    soft = Image.fromarray((near * where * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(max(im.size) / 900))
+    near = np.asarray(soft).astype(np.float32) / 255
+    # Bright spots move less than the skin around them, so they neither burn out nor turn grey.
+    gain = np.clip(goal / seen, 0.3, 2.8) - 1
+    calm = np.clip((1 - x) / np.maximum(1 - seen, 0.05), 0.1, 1)
+    out = np.clip(x * (1 + near[..., None] * gain * calm), 0, 1)
+    return Image.fromarray((out * 255).round().astype(np.uint8))
 
 
 def skin_table(pairs: list[tuple[np.ndarray, np.ndarray]], size: int = 33) -> str:

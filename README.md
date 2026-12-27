@@ -172,6 +172,8 @@ Check that your results are in Xora, then **delete** the server. A stopped serve
 
 The new light or the repaired face is thrown away when it makes the face or the place less like the original. `XORA_QUALITY=fast` skips these steps for quick drafts.
 
+For one quick video, choose Fast as its Quality in Xora: the 8-step add-on (4 steps for Wan) at 544p, with smaller reference pictures and no detail pass.
+
 ## Good to know
 
 - **Voices:** a sample of 5 to 14 seconds works best, clear and without music. The feeling of the sample is the feeling of the voice.

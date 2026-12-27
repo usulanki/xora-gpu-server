@@ -1115,6 +1115,10 @@ async def image(w: Work) -> None:
         return await face_card(w)
     if w.params.get("card") == "body":
         return await body_card(w)
+    if w.params.get("card") == "swap":
+        return await face_swap(w)
+    if w.params.get("card") == "skin":
+        return await complexion(w)
     p, seed = w.params, seed_of(w)
     n, size, style = p["count"], (p["width"], p["height"]), words.style_in(p["prompt"])
     quality = p.get("quality", "auto")
@@ -1287,6 +1291,98 @@ async def face_card(w: Work) -> None:
         w.out[f"pic-{i}.webp"] = pics.webp(im)
 
 
+# ---------- Face swap (Playground) ----------
+async def face_swap(w: Work) -> None:
+    """pic-0 a face, pic-1 a full-body photo. The body photo comes back at its own size with that face. Only the head is
+    drawn, large, and put back; everything else is the photo itself. The skin of the new face gets the tone the face
+    had before, which is the tone of the body."""
+    p, seed = w.params, seed_of(w)
+    if len(w.many("pic-")) < 2:
+        raise Failed("Add a photo of the face and a photo of the whole body.")
+    if not c.have("aura"):
+        raise Failed("The face swap needs the face check. Install AuraFace and DINOv2 on the Engines screen.")
+    quality, wish = p.get("quality", "high"), (p.get("wish") or "").strip()
+    w.part(0, 8, "Finding the faces")
+    shown, body = w.pic("pic-0"), w.pic("pic-1")
+    trimmed = await think(trim_faces, [shown])
+    if not trimmed or trimmed[0][1] is None:
+        raise Failed("No face was found in photo 1. Use a sharp photo where the face is clear and not too small.")
+    face, line = trimmed[0]
+    known = line[None]
+    identity = await think(EYES.identity, [array(face)]) if c.have("swap") else None
+    found = await think(EYES.find, array(body))
+    if not found:
+        raise Failed("No face was found in photo 2. The face of the body photo must be seen, from the front or half turned.")
+    old = found[0]
+    box = pics.head_box(body, None, old.box, FACE_SIZE)
+    if not box:
+        raise Failed("Photo 2 shows too little around the head. Use a photo of the whole body with some space above the head.")
+    tone = await think(skin_of, array(body), old)
+    crop = body.crop(box).resize(FACE_SIZE, Image.Resampling.LANCZOS)
+    k = FACE_SIZE[0] / (box[2] - box[0])
+    middle = (((old.box[:2] + old.box[2:]) / 2) - np.array(box[:2])) * k
+    said = words.NEW_FACE + (f" Follow this too: {wish.rstrip('.')}." if wish else "") + f" {words.style('Realistic')}"
+    best, score, tries = None, -1.0, 1 if quality == "medium" else 3
+    for n in range(tries):
+        w.part(8 + 82 * n / tries, 8 + 82 * (n + 1) / tries, f"Drawing the face, try {n + 1} of up to {tries}")
+        head = await w.qwen(
+            said, [crop, face], FACE_SIZE, seed + n * 977, full=quality != "medium", steps=25 if quality == "average" else 40,
+            strict=quality != "medium",
+        )  # fmt: skip
+        head, now = await true_face(w, head, known, identity)
+        seen = await think(EYES.find, array(head))
+        # A head that moved or changed its size would not sit on the neck.
+        if not seen or np.hypot(*((seen[0].box[:2] + seen[0].box[2:]) / 2 - middle)) > 0.22 * old.width * k:
+            now -= 0.4
+        elif not 0.8 < seen[0].width / (old.width * k) < 1.25:
+            now -= 0.4
+        if now > score:
+            best, score = head, now
+        if score >= FACE_MARK + 0.08:
+            break
+    assert best
+    if score < FACE_MARK and identity is not None:
+        # None of them is close enough: the face alone is changed in the photo itself, which keeps the head as it was.
+        near = [f for f in await think(EYES.find, array(crop))][:1]
+        if near:
+            plain = Image.fromarray(await think(EYES.mend, array(crop), near[0].points, identity))
+            now = (await think(EYES.match, array(plain), {"p": known})).get("p", (None, 0.0))[1]
+            if now > score:
+                best, score = plain, now
+                w.marks.add(c.BY_ID["swap"].name)
+    w.part(90, 99, "Matching the skin to the body")
+    seen = await think(EYES.find, array(best))
+    if seen and tone is not None:
+        now_tone = await think(skin_of, array(best), seen[0])
+        if now_tone is not None:
+            best = await think(pics.skin_to, best, pics.around(best.size, seen[0].box), now_tone, tone)
+    w.out["pic-0.webp"] = pics.webp(await think(pics.put_head, body, best, box))
+
+
+# ---------- Skin complexion (Playground) ----------
+async def complexion(w: Work) -> None:
+    """pic-0 the photo to change, pic-1 someone with the skin tone to give it. Nothing is drawn: the skin of the person in
+    the photo is measured on the cheeks and all skin like it moves to the other tone. Face, body and texture stay."""
+    if len(w.many("pic-")) < 2:
+        raise Failed("Add the photo to change and a photo with the skin tone you want.")
+    if not c.have("aura"):
+        raise Failed("The skin tone is read from the face. Install AuraFace and DINOv2 on the Engines screen.")
+    w.part(0, 30, "Reading both skin tones")
+    im, other = w.pic("pic-0"), w.pic("pic-1")
+    tones = []
+    for n, x in enumerate((im, other), 1):
+        found = await think(EYES.find, array(x))
+        tone = await think(skin_of, array(x), found[0]) if found else None
+        if tone is None:
+            raise Failed(f"The skin tone of photo {n} could not be read. Use a photo in normal light where the face is seen.")
+        tones.append(tone)
+    w.part(30, 80, "Finding the person")
+    mask = (await w.cut(im)).resize(im.size, Image.Resampling.LANCZOS)
+    w.part(80, 99, "Changing the skin")
+    where = np.asarray(mask).astype(np.float32) / 255
+    w.out["pic-0.webp"] = pics.webp(await think(pics.skin_to, im, where, *tones))
+
+
 # ---------- Body card (Playground) ----------
 # The views, left to right. Each is drawn head to feet, then cut under the chin: the card shows the body, not the face.
 BODY_CARD = (
@@ -1433,7 +1529,8 @@ def finished_size(width: int, height: int) -> tuple[int, int]:
 
 async def video(w: Work) -> None:
     """Quality, from the Playground: "high" full steps and the fine-detail pass, "average" full steps without it,
-    "medium" the fast add-on. Shots send none: "auto" follows what the server is set to."""
+    "medium" the fast add-on. "auto" follows what the server is set to. The studio's "Fast" is "medium" with a smaller
+    frame and `fast`, which also makes the reference pictures smaller."""
     p, seed, sec = w.params, seed_of(w), float(w.params["sec"])
     style, quality = words.style_in(p["prompt"]), p.get("quality", "auto")
     fast = quality == "medium" or (quality == "auto" and not BEST)
@@ -1531,7 +1628,8 @@ async def video_h3(w: Work, p: dict, seed: int, sec: float, real: bool, top: flo
     names = list(dict.fromkeys(r["name"] for r in refs if r["what"] in ("body", "face")))
     # Every picture gets its own share of pixels, also on a sheet with others: skin and hair need a large face.
     # They cost little beside the video itself, but many pictures share what the card can hold.
-    each = min(2_000_000, (8_000_000 if w.vram < 32 else 16_000_000) // max(1, len(refs)))
+    # Beside a small frame they do cost time, so a fast video gets smaller ones.
+    each = min(700_000 if p.get("fast") else 2_000_000, (8_000_000 if w.vram < 32 else 16_000_000) // max(1, len(refs)))
     for name in names:
         own = [w.pic(r["role"]) for kind in ("face", "body") for r in refs if r["name"] == name and r["what"] == kind]
         sheets.append(pics.person_sheet(own, each))
