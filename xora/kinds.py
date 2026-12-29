@@ -282,6 +282,32 @@ async def true_body(w: Work, real: Image.Image, draw: Callable, tries: int) -> I
     return best
 
 
+async def give_bare(w: Work, bodies: dict[str, Image.Image], front: Image.Image) -> None:
+    """For a character whose body is kept apart from the face: every body picture again, cut under the chin, as n1…n5.
+    Shots use these; the whole ones stay for the stage. `front` is the front body, whose chin line serves where no face is
+    seen, as from behind: all sides are framed alike."""
+    if not w.params.get("apart") or not bodies:
+        return
+
+    async def chin(im: Image.Image, mask: Image.Image) -> int | None:
+        return neck_line(im, mask, await think(EYES.find, array(im)) if c.have("aura") else [])
+
+    line = None
+    for key, im in bodies.items():
+        mask = await w.cut(im)
+        if key == "b4":
+            if line is None:
+                line = await chin(front, await w.cut(front))
+            neck = line
+        else:
+            neck = await chin(im, mask)
+            if key == "b1":
+                line = neck
+        if neck is None or not 0 < neck < im.height * 0.4:
+            neck = round(im.height * 0.16)
+        w.give(f"n{key[1]}", headless(im, mask, neck))
+
+
 async def card_set(
     w: Work, source: dict[str, Image.Image], own: set[str], change: str, kept: dict[str, Image.Image] | None = None
 ) -> None:
@@ -549,6 +575,7 @@ async def card_set(
     for key, im in done.items():
         if key not in kept:
             w.give(key, im)
+    await give_bare(w, {k: done[k] for k in sorted(done) if k[0] == "b"}, done["b1"])
     w.give("portrait", pics.fit(portrait, *PORTRAIT_SIZE, top=True))
     if scores:
         mean = float(np.mean(scores))
@@ -619,6 +646,8 @@ async def edit(w: Work) -> None:
             [source[key], lead], sizes(key), seed + i, full=True,
         )  # fmt: skip
         w.give(key, im)
+        if key[0] == "b":
+            await give_bare(w, {key: im}, source.get("b1", im))
 
 
 UPPER = ("Inner", "One-piece", "Top", "Outer")
@@ -745,6 +774,7 @@ async def look(w: Work) -> None:
     heads = {k: w.pic(k) for k in ("f1", "f2", "f3", "f4", "f7") if k in w.files}
     body = await true_head(w, "b1", body, heads, known, identity, seed + 60, tail, not styled)
     w.give("b1", body)
+    dressed = {"b1": body}
     faces = [k for k in words.VIEWS if k[0] in "fxd" and k in w.files and k != "f1"]
     # Without the other face pictures (an older Xora) only the body is dressed.
     low, high = (50, 66) if faces else (50, 85)
@@ -766,7 +796,9 @@ async def look(w: Work) -> None:
             refs.append(w.pic(f"{back['role']}-back"))
             ask += f" Image 3 shows the {back['name']} from behind: copy its back exactly."
         side = await w.qwen(f"{ask} {words.VIEWS[key]}. {words.SHAPE} {tail}", refs, BODY_SIZE, seed + 20 + i, full=True, strict=True)
-        w.give(key, await true_head(w, key, side, heads, known, identity, seed + 61 + i, tail, not styled))
+        dressed[key] = await true_head(w, key, side, heads, known, identity, seed + 61 + i, tail, not styled)
+        w.give(key, dressed[key])
+    await give_bare(w, dressed, body)
     if faces:
         await look_faces(w, faces, face, body, items, hair, styled, known, identity, seed + 40, tail)
     w.part(85, 99, "Making the portrait of this look")

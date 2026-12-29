@@ -302,6 +302,11 @@ async def test_people(pc: Pc):
     change = {**WHO, "ask": "short red hair", "scope": "Hair", "only": []}
     assert set((await pc.do("edit", "qwen", change, cards))[0]) == {f"{k}.webp" for k in CARD}
     assert set((await pc.do("edit", "qwen", {**change, "only": ["f2", "b2"]}, cards))[0]) == {"f2.webp", "b2.webp"}
+    # A body kept apart from the face also comes without the head.
+    bare = {f"n{k}.webp" for k in range(1, 6)}
+    assert bare < set((await pc.do("cards", "qwen", {**WHO, "apart": True}, {"photo-f1": face, "photo-b1": body}))[0])
+    only = {**change, "only": ["f2", "b2"], "apart": True}
+    assert set((await pc.do("edit", "qwen", only, cards))[0]) == {"f2.webp", "b2.webp", "n2.webp"}
     items = [
         {"role": f"item-{i}", "name": n, "layer": x}
         for i, (n, x) in enumerate((("Coat", "Outer"), ("Jeans", "Bottom"), ("Hat", "Accessories")))
