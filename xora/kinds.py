@@ -99,9 +99,14 @@ class Work:
         if words:
             prompt = f"{words}. {prompt}"
         # Where the picture must keep a real body line for line, the model with all the steps draws, also on a Turbo server.
-        strict = more.pop("strict", False) and c.have("qwen")
+        strict, first = more.pop("strict", False) and c.have("qwen"), more.pop("first", False)
         if self.brisk:
-            more["steps"] = min(25, more.get("steps", 40))
+            # Only the bodies, and the first face that all others are drawn from, still take the slow way: in 8 steps a
+            # body loses its build. A head put back on a body, a dressed face and the cover do not change it.
+            if size == BODY_SIZE or first:
+                more["steps"] = min(25, more.get("steps", 40))
+            else:
+                more["full"] = False
         if turbo(loras, more) and not strict:
             return await self.qwen21(prompt, refs, size, seed)
         return await self.draw(flows.qwen(prompt, [self.lay(r) for r in refs], *size, seed, loras=loras, **more))
@@ -324,7 +329,8 @@ async def card_set(
     `kept`: the face pictures of the card there is. They stay as they are, and only the body and the cover are drawn.
     """
     kept = kept or {}
-    # A card is some thirty pictures, so on a server set to "fast" each takes 25 steps, not 40, and two tries at most.
+    # A card is some thirty pictures, so on a server set to "fast" the bodies take 25 steps, not 40,
+    # the rest 8, and each gets two tries at most.
     w.brisk = not BEST
     p, seed = w.params, seed_of(w)
     style, about = p["style"], words.person(p)
@@ -340,7 +346,7 @@ async def card_set(
     if untouched:
         real = await think(pics.on_studio, source["f1"], await w.cut(source["f1"]), *FACE_SIZE, False)
         # The photo itself is kept, without its jewellery: one edit takes it off. The face is checked below.
-        done["f1"] = await w.qwen(f"{words.TAKE_OFF} {words.VIEWS['f1']}. {look}", [real], FACE_SIZE, seed + 3, full=True)
+        done["f1"] = await w.qwen(f"{words.TAKE_OFF} {words.VIEWS['f1']}. {look}", [real], FACE_SIZE, seed + 3, full=True, first=True)
     if change:
         first = f"Change only this about the person in image 1: {change} Everything else stays exactly as it is: "
         first += "the same person, age, pose, framing, light and background. "
