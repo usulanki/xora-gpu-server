@@ -730,7 +730,7 @@ def test_uninstall_deletes_only_what_no_other_model_needs(monkeypatch, tmp_path)
     monkeypatch.setitem(catalog.PINS, "t/t", {"rev": "r", "files": {f"f{n}": [1, sha] for n in range(4)}})
     monkeypatch.setattr(catalog, "MODELS", tmp_path)
     monkeypatch.setattr(catalog, "BIG", tmp_path)
-    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    monkeypatch.setitem(catalog.PINS, "o/r", {"rev": "r"})
     f0, f1, f2, f3 = (catalog.File("t/t", f"f{n}", "unet") for n in range(4))
     repo = catalog.Repo("o/r", 2.0)
     a = catalog.Model("a", "A", "", "", "", "yes", (f0, f1, repo))
@@ -746,6 +746,8 @@ def test_uninstall_deletes_only_what_no_other_model_needs(monkeypatch, tmp_path)
     folder.mkdir(parents=True)
     repo.mark.parent.mkdir(parents=True)
     repo.mark.write_text("x")
+    assert not repo.here(), "marked, but its files are somewhere else"
+    (folder / "snapshots" / "r").mkdir(parents=True)
     assert catalog.owned(a)[0] == [f0, repo] and catalog.owned(a)[2] == ["B"]
     assert catalog.owned(a, coming=["d"])[0] == [repo], "a model on its way needs its files too"
     assert catalog.uninstall(a) > 2

@@ -68,8 +68,13 @@ class Repo:
     def mark(self) -> Path:
         return BIG / "hf" / "done" / (self.repo.replace("/", "--") + ".ok")
 
+    @property
+    def folder(self) -> Path:
+        return BIG / "hf" / "hub" / f"models--{self.repo.replace('/', '--')}"
+
     def here(self) -> bool:
-        return self.mark.exists()
+        """The mark alone is not enough: the files must lie where the programs look for them."""
+        return self.mark.exists() and (self.folder / "snapshots" / self.rev).is_dir()
 
 
 @dataclass(frozen=True)
@@ -373,17 +378,14 @@ def owned(m: Model, coming: Iterable[str] = ()) -> tuple[list[File | Repo], floa
 
 def uninstall(m: Model, coming: Iterable[str] = ()) -> float:
     """Deletes those files for good, and gives back how many GB that made free. Only files of Xora's own list go."""
-    import os
-
     mine, gb, _ = owned(m, coming)
-    hub = Path(os.environ.get("HF_HOME", BIG / "hf")) / "hub"
     for x in mine:
         if isinstance(x, File):
             x.full.unlink(missing_ok=True)
         else:
             # The mark goes first: half a repository must never count as installed.
             x.mark.unlink(missing_ok=True)
-            shutil.rmtree(hub / f"models--{x.repo.replace('/', '--')}", ignore_errors=True)
+            shutil.rmtree(x.folder, ignore_errors=True)
     return gb
 
 

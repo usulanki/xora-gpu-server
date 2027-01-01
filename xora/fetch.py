@@ -22,7 +22,6 @@ from . import envs
 from .catalog import ALL, BY_ID, COMMERCIAL, KITS, File, Model, Repo
 from .settings import BIG, MODELS
 
-os.environ.setdefault("HF_HOME", str(BIG / "hf"))
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 # Many connections per file instead of a few, for files that Hugging Face keeps in its Xet storage. It is read when
 # huggingface_hub is first imported, so it is set here, before that.

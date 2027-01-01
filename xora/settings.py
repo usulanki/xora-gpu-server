@@ -20,6 +20,11 @@ def _big() -> Path:
 
 BIG = _big()
 MODELS = BIG / "models"
+# Whole repositories from Hugging Face are downloaded to and read from this one folder, in every program Xora starts.
+# Rental images bring a folder of their own (Vast.ai sets HF_HOME), and then a model arrived where nobody looked for it.
+os.environ["HF_HOME"] = str(BIG / "hf")
+for _name in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE"):
+    os.environ.pop(_name, None)
 COMFY = BIG / "comfyui"
 TRAINER = BIG / "ai-toolkit"
 WORLD = BIG / "hy-world"
