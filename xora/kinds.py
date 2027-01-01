@@ -48,6 +48,7 @@ class Work:
     laid: int = 0
     picked: tuple[list[tuple[str, float]], str] | None = None  # The community LoRAs asked for, and their words.
     ram: float = 0  # GB of memory on this machine; 0 when unknown.
+    loaded: dict[str, dict] = field(default_factory=dict)  # What loads the picture model of this job.
     brisk: bool = False  # A card on a server set to "fast": fewer steps and tries a picture.
     # Hands over a finished part of a long video while the rest is made, so Xora can show it at once.
     offer: Callable[[bytes], None] = lambda _: None
@@ -83,6 +84,9 @@ class Work:
     async def run(self, flow: Flow) -> dict[str, list[bytes]]:
         if any(c.KLEIN9.name in n["inputs"].values() for n in flow.nodes.values()):
             self.marks.add(c.BY_ID["flux"].name)
+        loads = flow.loads()
+        if any(n["class_type"] == "UNETLoader" for n in loads.values()):
+            self.loaded = loads
         return await self.comfy.run(flow, self.tell)
 
     async def draw(self, flow: Flow) -> Image.Image:
@@ -123,7 +127,9 @@ class Work:
         return min(2, most) if self.brisk else most
 
     async def cut(self, im: Image.Image) -> Image.Image:
-        return pics.opened((await self.run(flows.cutout(self.lay(im))))["out"][0]).convert("L")
+        flow = flows.cutout(self.lay(im))
+        flow.keep(self.loaded)
+        return pics.opened((await self.run(flow))["out"][0]).convert("L")
 
 
 def turbo(loras: list, more: dict) -> bool:
@@ -498,10 +504,16 @@ async def card_set(
     )
     scores: list[float] = []
     todo = [k for k in words.VIEWS if k not in done and (not kept or k[0] == "b")]
+    if w.brisk:
+        # Shots show a person by the cover, the faces and the bodies. Expressions and close-ups are never sent to a video,
+        # so a fast server draws them only for a card that has them already.
+        todo = [k for k in todo if k[0] not in "xd" or k in source]
+    # The heads are put back after all the bodies: going from one way of drawing to the other each time costs a while.
+    heads: list[tuple[str, int]] = []
     for i, key in enumerate(todo):
         name = {"f": "face views", "b": "body views", "x": "expressions", "d": "close-ups"}[key[0]]
         low = 34 if dressed else 24
-        step = (92 - low) / len(todo)
+        step = (84 - low) / len(todo)
         w.part(low + step * i, low + step * (i + 1), f"Building {name}, {i + 1} of {len(todo)}")
         lead = done["b1"] if key[0] == "b" else done["f1"]
         refs = [lead, done["f1"]] if key[0] == "b" else [lead]
@@ -566,18 +578,21 @@ async def card_set(
             async def side_on(more: int, said=said, refs=refs, at=seed + i + 1) -> Image.Image:
                 return await w.qwen(f"{said} {build} {about} {look}", refs, BODY_SIZE, at + more, full=True, strict=True)
 
-            drawn = await on_outline(w, outline, start, side_on, 2, 0.92)
-            done[key] = await true_head(w, key, drawn, done, known, identity, seed + 41 + i, f"{about} {look}")
+            done[key] = await on_outline(w, outline, start, side_on, 2, 0.92)
+            heads.append((key, seed + 41 + i))
             continue
         im, score = await draw_person(
             w, key, f"{ask}{f' {shape}' if body else ''} {about} {look}", refs, known, identity, seed + i + 1, full=body,
             strict=body,
         )  # fmt: skip
         if body:
-            im = await true_head(w, key, im, done, known, identity, seed + 41 + i, f"{about} {look}")
+            heads.append((key, seed + 41 + i))
         done[key] = im
         if key in words.FACES and len(known):
             scores.append(score)
+    for i, (key, at) in enumerate(heads):
+        w.part(84 + 8 * i / len(heads), 84 + 8 * (i + 1) / len(heads), f"Giving the bodies their face, {i + 1} of {len(heads)}")
+        done[key] = await true_head(w, key, done[key], done, known, identity, at, f"{about} {look}")
     w.part(92, 99, "Making the cover picture")
     # The cover: an editorial portrait, always in a plain white top. Women wear a white tank top, men and everyone
     # else a white T-shirt. The body shape comes from the front body, the face from the front face.

@@ -34,6 +34,9 @@ class Out:
         return [self.node, self.slot]
 
 
+LOADERS = ("UNETLoader", "CLIPLoader", "VAELoader", "LoraLoaderModelOnly")
+
+
 class Flow:
     """A ComfyUI workflow, written as code: flow("VAEDecode", samples=x, vae=v)."""
 
@@ -49,6 +52,22 @@ class Flow:
             "inputs": {k: v.link() if isinstance(v, Out) else v for k, v in every.items() if v is not None},
         }
         return Out(node)
+
+    def loads(self) -> dict[str, dict]:
+        """The steps that bring models from the disk, with the LoRAs on them."""
+        found: dict[str, dict] = {}
+        for id, n in self.nodes.items():
+            links = [v[0] for v in n["inputs"].values() if isinstance(v, list)]
+            if n["class_type"] in LOADERS and all(x in found for x in links):
+                found[id] = n
+        return found
+
+    def keep(self, loads: dict[str, dict]) -> None:
+        """Names models of an earlier workflow without using them. ComfyUI forgets every model that the workflow at hand
+        does not name, and reads it from the disk again for the next picture: some 20 GB after each small step between."""
+        for id, n in loads.items():
+            inputs = {k: [f"keep-{v[0]}", v[1]] if isinstance(v, list) else v for k, v in n["inputs"].items()}
+            self.nodes[f"keep-{id}"] = {**n, "inputs": inputs}
 
     def _save(self, name: str, kind: str, **inputs) -> None:
         # A new prefix every time: ComfyUI skips a saving step it has seen before.
