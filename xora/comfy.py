@@ -34,6 +34,7 @@ class Out:
         return [self.node, self.slot]
 
 
+DRAWERS = ("KSampler", "KSamplerAdvanced", "SamplerCustomAdvanced")
 LOADERS = ("UNETLoader", "CLIPLoader", "VAELoader", "LoraLoaderModelOnly")
 
 
@@ -207,7 +208,15 @@ class Comfy:
 
     async def _run(self, flow: Flow, tell: Tell) -> dict[str, list[bytes]]:
         assert self.web
-        steps, done = max(1, len(flow.nodes)), set()
+        # Nearly all the time goes to the drawing itself. Counted like the small steps around it, the bar stood still for
+        # minutes and looked stuck.
+        weight = {id: 60 if n["class_type"] in DRAWERS else 1 for id, n in flow.nodes.items()}
+        whole, done, now = max(1, sum(weight.values())), set(), ""
+
+        def far(part: float = 0) -> None:
+            """Tells how much is behind us, with this part of the step that runs."""
+            tell(min(0.99, (sum(weight.get(x, 0) for x in done - {now}) + weight.get(now, 0) * part) / whole))
+
         async with self.web.ws_connect(f"{self.base}/ws?clientId={self.client}", max_msg_size=0, heartbeat=30) as ws:
             async with self.web.post(
                 self.base + "/prompt", json={"prompt": flow.nodes, "client_id": self.client}
@@ -225,12 +234,15 @@ class Comfy:
                     if d.get("prompt_id") not in (None, pid):
                         continue
                     if kind == "progress" and d.get("max"):
-                        # The long steps are the samplers, so their own count matters more than the number of nodes.
-                        tell(min(0.99, (len(done) + d["value"] / d["max"]) / steps))
+                        now = d.get("node") or now
+                        far(d["value"] / d["max"])
                     elif kind == "executing" and d.get("prompt_id") == pid:
                         if d.get("node") is None:
                             break
-                        done.add(d["node"])
+                        now = d["node"]
+                        done.add(now)
+                    elif kind == "execution_cached" and d.get("prompt_id") == pid:
+                        done.update(d.get("nodes") or [])
                     elif kind == "execution_success":
                         break
                     elif kind == "execution_interrupted":
