@@ -30,6 +30,9 @@ NEEDS = {
     "indic": (
         "f5_tts @ git+https://github.com/ai4bharat/IndicF5.git@13f7c4d627cc10111aea8fe9c0039462cacacdc7",
         "transformers==4.49.0", "numpy==1.26.4", "soundfile",
+        # Left open, these came as a pair that does not work together: PyTorch brings a new fsspec, which only a very old
+        # datasets accepts, and that one stops with the pyarrow of today.
+        "datasets==4.0.0", "pyarrow==20.0.0",
     ),
     # Only what rebuilding a place imports. The full list of the project also holds its training tools.
     "world": (
@@ -38,6 +41,8 @@ NEEDS = {
         "trimesh", "pycolmap==3.10.0", "onnxruntime", "tqdm",
     ),
 }  # fmt: skip
+# What the mark of a finished environment says. Another word here makes the next install bring an older one up to date.
+RECIPE = {"indic": "ok 2"}
 
 
 def say(text: str) -> None:
@@ -99,7 +104,8 @@ def get_code(url: str, version: str, to: Path) -> None:
 
 def make(env: str) -> None:
     mark = ENVS / env / ".xora-ready"
-    if mark.exists() and python(env).exists() and (env not in CODE or (CODE[env][2] / ".xora-version").exists()):
+    recipe = RECIPE.get(env, "ok")
+    if mark.exists() and mark.read_text() == recipe and python(env).exists() and (env not in CODE or (CODE[env][2] / ".xora-version").exists()):
         return
     if sys.platform != "linux":
         raise SystemExit("The models can only be installed on a Linux server with an NVIDIA card.")
@@ -112,7 +118,7 @@ def make(env: str) -> None:
     run(*pip, *torch_for(env))
     say("   Libraries")
     run(*pip, *NEEDS[env])
-    mark.write_text("ok")
+    mark.write_text(recipe)
 
 
 if __name__ == "__main__":
