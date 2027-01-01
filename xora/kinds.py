@@ -48,6 +48,7 @@ class Work:
     laid: int = 0
     picked: tuple[list[tuple[str, float]], str] | None = None  # The community LoRAs asked for, and their words.
     ram: float = 0  # GB of memory on this machine; 0 when unknown.
+    brisk: bool = False  # A card on a server set to "fast": fewer steps and tries a picture.
     # Hands over a finished part of a long video while the rest is made, so Xora can show it at once.
     offer: Callable[[bytes], None] = lambda _: None
 
@@ -99,6 +100,8 @@ class Work:
             prompt = f"{words}. {prompt}"
         # Where the picture must keep a real body line for line, the model with all the steps draws, also on a Turbo server.
         strict = more.pop("strict", False) and c.have("qwen")
+        if self.brisk:
+            more["steps"] = min(25, more.get("steps", 40))
         if turbo(loras, more) and not strict:
             return await self.qwen21(prompt, refs, size, seed)
         return await self.draw(flows.qwen(prompt, [self.lay(r) for r in refs], *size, seed, loras=loras, **more))
@@ -109,6 +112,10 @@ class Work:
         w, h = (max(256, round(x / 32) * 32) for x in size)
         im = await self.draw(flows.qwen21(as_21(prompt), [self.lay(r) for r in refs], w, h, seed))
         return im if im.size == size else pics.fit(im, *size)
+
+    def tries(self, most: int) -> int:
+        """How often a picture that is not good enough is drawn, at most."""
+        return min(2, most) if self.brisk else most
 
     async def cut(self, im: Image.Image) -> Image.Image:
         return pics.opened((await self.run(flows.cutout(self.lay(im))))["out"][0]).convert("L")
@@ -173,7 +180,7 @@ async def draw_person(
     checked = len(known) and (key in words.FACES or key in words.SIDES)
     # An expression changes the face, so it passes at the plain mark: higher, the flattest of the tries won.
     goal = (FACE_MARK if key in words.MOODS else FACE_MARK + 0.08) if key in words.FACES else 0.45
-    for n in range(3 if checked else 1):
+    for n in range(w.tries(3) if checked else 1):
         im = await w.qwen(prompt, refs, sizes(key), seed + n * 977, full=full, steps=steps, strict=strict)
         if not checked:
             return im, 1.0
@@ -216,7 +223,7 @@ async def true_head(
     best, score = None, -1.0
     # Only where the face can be compared is a second try worth it.
     look = bool(len(known)) and key in ("b1", "b2")
-    for n in range(3 if look else 1):
+    for n in range(w.tries(3) if look else 1):
         head = await w.qwen(said, refs, FACE_SIZE, seed + n * 977, full=True, strict=True)
         now = 0.0
         if look:
@@ -250,7 +257,7 @@ async def on_outline(w: Work, outline: Image.Image, start: int, draw: Callable, 
     """Draws on a real body and measures how well the outline stayed. Below the goal it is drawn again, and the drawing
     that lies closest on the real body is kept. `draw` takes what to add to the seed."""
     best, score = None, -1.0
-    for n in range(tries):
+    for n in range(w.tries(tries)):
         im = await draw(n * 977)
         now = await think(pics.same_outline, outline, await w.cut(im), start)
         if now > score:
@@ -265,7 +272,7 @@ async def true_body(w: Work, real: Image.Image, draw: Callable, tries: int) -> I
     """Draws a front body and compares it with the real one, part by part. Where a part is wrong, it is drawn again with
     that said, and the closest drawing is kept. `draw` takes the words to add and what to add to the seed."""
     best, wrong, fix = None, 99, ""
-    for n in range(tries if c.have("writer") else 1):
+    for n in range(w.tries(tries) if c.have("writer") else 1):
         im = await draw(fix, n * 977)
         if not c.have("writer"):
             return im
@@ -317,6 +324,8 @@ async def card_set(
     `kept`: the face pictures of the card there is. They stay as they are, and only the body and the cover are drawn.
     """
     kept = kept or {}
+    # A card is some thirty pictures, so on a server set to "fast" each takes 25 steps, not 40, and two tries at most.
+    w.brisk = not BEST
     p, seed = w.params, seed_of(w)
     style, about = p["style"], words.person(p)
     # No jewellery or accessories from the photos. Only accessories chosen from the shop are worn, put on later.

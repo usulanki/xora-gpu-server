@@ -170,7 +170,7 @@ Check that your results are in Xora, then **delete** the server. A stopped serve
  checked ◄── fine detail ◄── lips ◄── video ◄─────────────────┘
 ```
 
-The new light or the repaired face is thrown away when it makes the face or the place less like the original. `XORA_QUALITY=fast` skips these steps for quick drafts.
+The new light or the repaired face is thrown away when it makes the face or the place less like the original. `XORA_QUALITY=fast` skips these steps for quick drafts. It also makes characters quicker: 25 steps a picture instead of 40, and two tries instead of three.
 
 For one quick video, choose Fast as its Quality in Xora: the 8-step add-on (4 steps for Wan) at 544p, with smaller reference pictures and no detail pass.
 
